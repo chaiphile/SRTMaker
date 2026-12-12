@@ -342,7 +342,7 @@ class TestFrozenPaths(unittest.TestCase):
 class TestSettings(unittest.TestCase):
     def test_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
-            path = Path(td) / "settings.json"
+            path = Path(td) / "nested" / "dir" / "settings.json"  # parent must be created
             state = gui.default_settings()
             state.update({"ui_language": "fa", "preset": "Persian",
                           "model": "some/model", "overwrite": False})

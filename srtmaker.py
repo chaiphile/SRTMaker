@@ -527,6 +527,7 @@ def load_settings(path: Path = SETTINGS_PATH) -> dict:
 
 def save_settings(state: dict, path: Path = SETTINGS_PATH) -> None:
     path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)
