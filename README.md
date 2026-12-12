@@ -1,9 +1,22 @@
-# Audio -> SRT (offline, German)
+# SRTMaker — offline audio/video → subtitles (Windows)
 
 Offline dictation/transcription to `.srt` subtitles using **faster-whisper**
-(OpenAI Whisper on CTranslate2). No cloud, no API keys. The model is
-downloaded **once** (first run, needs internet), then everything runs
-locally/offline.
+(OpenAI Whisper on CTranslate2). No cloud, no API keys, no telemetry. The
+model is downloaded **once** (first run, needs internet), then everything
+runs locally/offline. Free and open-source under the **MIT license**
+(third-party components keep their own licenses — see
+[`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md), [`PRIVACY.md`](PRIVACY.md)).
+
+## Installed build (1.6.0)
+
+`packaging\build_installer.ps1` freezes SRTMaker with PyInstaller
+(CPU-only onedir: `SRTMaker.exe` + `SRTMakerBackend.exe`), creates a
+portable zip, and compiles the Inno Setup installer when Inno Setup 6 is
+present (`winget install JRSoftware.InnoSetup`). Models are **not**
+bundled: they download once from Hugging Face on first use (set
+`HF_ENDPOINT` in Advanced settings or the environment for a mirror such as
+`https://hf-mirror.com`), then work fully offline. Settings for the
+installed build live in `%LOCALAPPDATA%\SRTMaker\`.
 
 ## Quick start
 
@@ -17,7 +30,7 @@ py -3.12 -m venv .venv
 
 Creates `4_5830257137535689088_12122026.srt` next to the audio.
 
-## GUI app — SRTMaker 1.5.0
+## GUI app — SRTMaker 1.6.0
 
 The window itself is available in **three languages — English, Deutsch,
 فارسی** — switchable live from the dropdown in the top-right corner.
@@ -40,13 +53,20 @@ or run `.\.venv\Scripts\pythonw.exe srtmaker.py`:
 - Presets: **German** (default model, `de`), **Persian** (givia CT2 model,
   `fa`, `int8_float16`), **English** (`en`), **Mixed languages**
   (per-chunk detection via `--language mixed`, for recordings that switch
-  between languages), **Auto-detect**, and **Best quality** (`large-v3`,
+  between languages), **Auto-detect** (default for new installs), and
+  **Best quality** (`large-v3`,
   ~3 GB one-time download, slowest — the most accurate model for hard
   audio like film dialogue under effects/music; raising beam size alone
   does not substitute for the larger model) — the line under the presets
   shows which model the selected preset uses. Model (a local model
-  **folder** can be picked with Browse), language code, compute type and
+  **folder** can be picked with Browse), compute type and
   device (`auto`/`cpu`/`cuda`) stay editable for advanced use
+- Spoken language: searchable picker with all 100 Whisper languages by
+  native name (中文， 日本語， العربية…) plus Auto-detect/Mixed; aliases
+  like `zh-TW`/`pt-BR` are accepted, unknown codes warn and fall back to
+  Auto-detect. Cue splitting follows per-language profiles
+  (`languages.json`): no inserted spaces for Chinese/Japanese/Thai,
+  correct terminators (`。！？`, `।`, `۔`) and reading-speed limits per script
 - Timing: **Word timing** (accurate per-word cue times) or **Segment
   timing** (fast, raw Whisper segments); beam size 1–10; output format
   `srt` / `vtt` / plain-text `txt`
@@ -77,7 +97,7 @@ or run `.\.venv\Scripts\pythonw.exe srtmaker.py`:
 | Flag | Default | Meaning |
 |---|---|---|
 | `--model` | `large-v3-turbo` | `tiny`/`base`/`small`/`medium`/`large-v3-turbo`/`large-v3` |
-| `--language` | `de` | German fixed; `auto` detects once from the start; `mixed` detects the language **per chunk** (audio split at pauses into ≤27s pieces) for recordings that switch languages |
+| `--language` | `de` | Any Whisper code (aliases like `zh-TW` accepted); `auto` detects once from the start; `mixed` detects the language **per chunk** (audio split at pauses into ≤27s pieces) for recordings that switch languages. GUI new installs default to `auto` |
 | `--device` | `auto` | `cpu` or `cuda` (GPU if present) |
 | `--offline` | off | Use only the cached model, never network |
 | `--timing` | `words` | Cue times from per-word timestamps (accurate starts, ≥80ms gap, ≥0.9s on screen). `segments` = raw Whisper segment times (often back-to-back/wrong) |
@@ -108,6 +128,13 @@ but with noticeably worse Persian accuracy. For English just use
 
 `.mp3 .m4a .wav .ogg .flac .aac .opus .mp4 .mkv` — a folder argument
 transcribes every supported file in it.
+
+## License
+
+SRTMaker's own code is MIT (`LICENSE`). Bundled/downloaded third-party
+components — FFmpeg/PyAV, Whisper model weights, the CC-BY-4.0 Persian
+fine-tune — keep their own licenses; see `THIRD_PARTY_LICENSES.md` and
+`docs/FFMPEG_PACKAGING.md` / `docs/NVIDIA_REDIST.md`.
 
 ## Development / tests
 

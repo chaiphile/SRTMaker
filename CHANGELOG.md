@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+- Windows installer build (PyInstaller onedir + Inno Setup script, portable zip, SHA256SUMS; see `packaging\`).
+- Searchable spoken-language picker: all 100 Whisper languages by native name; aliases (`zh-TW`, `pt-BR`…) normalised; unknown codes warn and fall back to Auto-detect. New installs default to Auto-detect.
+- Per-language cue profiles (`languages.json`): no-space joining for zh/ja/th, terminators `。！？।۔`, per-script CPS/char limits, grapheme-aware counting.
+- Automatic CPU fallback when auto-selected CUDA fails to load (GUI + parallel workers).
+- MIT `LICENSE`, `THIRD_PARTY_LICENSES.md`, privacy/contributing docs; clean public git history (media files untracked/ignored); settings migrate to `%LOCALAPPDATA%\SRTMaker` in installed builds.
+
 ## 1.5.0
 - Movie audio mode (dynamics compression + high-pass/denoise + deterministic decoding) for loud film/TV mixes.
 - "Best quality" preset using `large-v3` with auto language detection.

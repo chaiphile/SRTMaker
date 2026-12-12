@@ -1,0 +1,2 @@
+# Installer build tooling (not shipped at runtime)
+PyInstaller>=6.0,<7.0

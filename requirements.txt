@@ -1,7 +1,9 @@
-faster-whisper>=1.0.0
-# CUDA 12 runtime DLLs needed by CTranslate2 on Windows for GPU inference
-# (pip wheels; audio_to_srt.py registers their bin dirs via add_dll_directory)
-nvidia-cublas-cu12
-nvidia-cuda-runtime-cu12
-# SRTMaker GUI drag-and-drop
-tkinterdnd2
+# SRTMaker dev/source install (Windows x64): CPU runtime + optional CUDA.
+# For a plain CPU developer install use requirements-cpu.txt instead.
+# NOTE: PyTorch is NOT a runtime dependency (maintainer weight-conversion
+# tool only) and must never be added here; the installer excludes it.
+-r requirements-cpu.txt
+# Optional NVIDIA CUDA 12 runtime DLLs for GPU inference (~925 MB).
+# Excluded from the default CPU installer; see docs/NVIDIA_REDIST.md.
+nvidia-cublas-cu12; sys_platform == 'win32' and platform_machine == 'AMD64'
+nvidia-cuda-runtime-cu12; sys_platform == 'win32' and platform_machine == 'AMD64'
