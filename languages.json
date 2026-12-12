@@ -1,0 +1,641 @@
+{
+ "schema_version": 1,
+ "default": "latin-spaced",
+ "script_profiles": {
+  "latin-spaced": {
+   "joiner": " ",
+   "terminators": [
+    ".",
+    "!",
+    "?",
+    "…",
+    "؟"
+   ],
+   "max_cps": 17,
+   "max_chars_per_line": 42,
+   "max_duration_s": 6.0,
+   "min_duration_s": 1.0,
+   "pause_flush_s": 0.5,
+   "count_mode": "graphemes"
+  },
+  "arabic-script": {
+   "joiner": " ",
+   "terminators": [
+    ".",
+    "!",
+    "?",
+    "…",
+    "؟",
+    "۔"
+   ],
+   "max_cps": 17,
+   "max_chars_per_line": 42,
+   "max_duration_s": 6.0,
+   "min_duration_s": 1.0,
+   "pause_flush_s": 0.5,
+   "count_mode": "graphemes-no-diacritics"
+  },
+  "devanagari-like": {
+   "joiner": " ",
+   "terminators": [
+    ".",
+    "!",
+    "?",
+    "…",
+    "।",
+    "॥"
+   ],
+   "max_cps": 17,
+   "max_chars_per_line": 42,
+   "max_duration_s": 6.0,
+   "min_duration_s": 1.0,
+   "pause_flush_s": 0.5,
+   "count_mode": "graphemes-no-diacritics"
+  },
+  "han": {
+   "joiner": "",
+   "terminators": [
+    "。",
+    "！",
+    "？",
+    ".",
+    "!",
+    "?",
+    "…"
+   ],
+   "max_cps": 9,
+   "max_chars_per_line": 16,
+   "max_duration_s": 6.0,
+   "min_duration_s": 1.0,
+   "pause_flush_s": 0.5,
+   "count_mode": "east-asian-width"
+  },
+  "japanese": {
+   "joiner": "",
+   "terminators": [
+    "。",
+    "！",
+    "？",
+    "…"
+   ],
+   "max_cps": 7,
+   "max_chars_per_line": 13,
+   "max_duration_s": 6.0,
+   "min_duration_s": 1.0,
+   "pause_flush_s": 0.5,
+   "count_mode": "east-asian-width"
+  },
+  "hangul": {
+   "joiner": " ",
+   "terminators": [
+    ".",
+    "!",
+    "?",
+    "…"
+   ],
+   "max_cps": 12,
+   "max_chars_per_line": 16,
+   "max_duration_s": 6.0,
+   "min_duration_s": 1.0,
+   "pause_flush_s": 0.5,
+   "count_mode": "east-asian-width"
+  },
+  "thai-like": {
+   "joiner": "",
+   "terminators": [
+    ".",
+    "!",
+    "?",
+    "…"
+   ],
+   "max_cps": 17,
+   "max_chars_per_line": 35,
+   "max_duration_s": 6.0,
+   "min_duration_s": 1.0,
+   "pause_flush_s": 0.8,
+   "count_mode": "graphemes-no-marks"
+  }
+ },
+ "languages": {
+  "af": {
+   "english": "Afrikaans",
+   "native": "Afrikaans",
+   "script": "latin-spaced"
+  },
+  "am": {
+   "english": "Amharic",
+   "native": "አማርኛ",
+   "script": "latin-spaced"
+  },
+  "ar": {
+   "english": "Arabic",
+   "native": "العربية",
+   "script": "arabic-script"
+  },
+  "as": {
+   "english": "Assamese",
+   "native": "Assamese",
+   "script": "latin-spaced"
+  },
+  "az": {
+   "english": "Azerbaijani",
+   "native": "Azərbaycanca",
+   "script": "latin-spaced"
+  },
+  "ba": {
+   "english": "Bashkir",
+   "native": "Bashkir",
+   "script": "latin-spaced"
+  },
+  "be": {
+   "english": "Belarusian",
+   "native": "Belarusian",
+   "script": "latin-spaced"
+  },
+  "bg": {
+   "english": "Bulgarian",
+   "native": "Български",
+   "script": "latin-spaced"
+  },
+  "bn": {
+   "english": "Bengali",
+   "native": "বাংলা",
+   "script": "devanagari-like"
+  },
+  "bo": {
+   "english": "Tibetan",
+   "native": "བོད་སྐད",
+   "script": "latin-spaced"
+  },
+  "br": {
+   "english": "Breton",
+   "native": "Breton",
+   "script": "latin-spaced"
+  },
+  "bs": {
+   "english": "Bosnian",
+   "native": "Bosanski",
+   "script": "latin-spaced"
+  },
+  "ca": {
+   "english": "Catalan",
+   "native": "Català",
+   "script": "latin-spaced"
+  },
+  "cs": {
+   "english": "Czech",
+   "native": "Čeština",
+   "script": "latin-spaced"
+  },
+  "cy": {
+   "english": "Welsh",
+   "native": "Cymraeg",
+   "script": "latin-spaced"
+  },
+  "da": {
+   "english": "Danish",
+   "native": "Dansk",
+   "script": "latin-spaced"
+  },
+  "de": {
+   "english": "German",
+   "native": "Deutsch",
+   "script": "latin-spaced"
+  },
+  "el": {
+   "english": "Greek",
+   "native": "Ελληνικά",
+   "script": "latin-spaced"
+  },
+  "en": {
+   "english": "English",
+   "native": "English",
+   "script": "latin-spaced",
+   "max_cps": 20
+  },
+  "es": {
+   "english": "Spanish",
+   "native": "Español",
+   "script": "latin-spaced"
+  },
+  "et": {
+   "english": "Estonian",
+   "native": "Eesti",
+   "script": "latin-spaced"
+  },
+  "eu": {
+   "english": "Basque",
+   "native": "Euskara",
+   "script": "latin-spaced"
+  },
+  "fa": {
+   "english": "Persian",
+   "native": "فارسی",
+   "script": "arabic-script"
+  },
+  "fi": {
+   "english": "Finnish",
+   "native": "Suomi",
+   "script": "latin-spaced"
+  },
+  "fo": {
+   "english": "Faroese",
+   "native": "Faroese",
+   "script": "latin-spaced"
+  },
+  "fr": {
+   "english": "French",
+   "native": "Français",
+   "script": "latin-spaced"
+  },
+  "gl": {
+   "english": "Galician",
+   "native": "Galego",
+   "script": "latin-spaced"
+  },
+  "gu": {
+   "english": "Gujarati",
+   "native": "ગુજરાતી",
+   "script": "latin-spaced"
+  },
+  "ha": {
+   "english": "Hausa",
+   "native": "Hausa",
+   "script": "latin-spaced"
+  },
+  "haw": {
+   "english": "Hawaiian",
+   "native": "Hawaiian",
+   "script": "latin-spaced"
+  },
+  "he": {
+   "english": "Hebrew",
+   "native": "עברית",
+   "script": "latin-spaced"
+  },
+  "hi": {
+   "english": "Hindi",
+   "native": "हिन्दी",
+   "script": "devanagari-like"
+  },
+  "hr": {
+   "english": "Croatian",
+   "native": "Hrvatski",
+   "script": "latin-spaced"
+  },
+  "ht": {
+   "english": "Haitian Creole",
+   "native": "Haitian Creole",
+   "script": "latin-spaced"
+  },
+  "hu": {
+   "english": "Hungarian",
+   "native": "Magyar",
+   "script": "latin-spaced"
+  },
+  "hy": {
+   "english": "Armenian",
+   "native": "Հայերեն",
+   "script": "latin-spaced"
+  },
+  "id": {
+   "english": "Indonesian",
+   "native": "Bahasa Indonesia",
+   "script": "latin-spaced"
+  },
+  "is": {
+   "english": "Icelandic",
+   "native": "Íslenska",
+   "script": "latin-spaced"
+  },
+  "it": {
+   "english": "Italian",
+   "native": "Italiano",
+   "script": "latin-spaced"
+  },
+  "ja": {
+   "english": "Japanese",
+   "native": "日本語",
+   "script": "japanese"
+  },
+  "jw": {
+   "english": "Javanese",
+   "native": "Javanese",
+   "script": "latin-spaced"
+  },
+  "ka": {
+   "english": "Georgian",
+   "native": "ქართული",
+   "script": "latin-spaced"
+  },
+  "kk": {
+   "english": "Kazakh",
+   "native": "Қазақша",
+   "script": "latin-spaced"
+  },
+  "km": {
+   "english": "Khmer",
+   "native": "ខ្មែរ",
+   "script": "thai-like"
+  },
+  "kn": {
+   "english": "Kannada",
+   "native": "ಕನ್ನಡ",
+   "script": "latin-spaced"
+  },
+  "ko": {
+   "english": "Korean",
+   "native": "한국어",
+   "script": "hangul"
+  },
+  "la": {
+   "english": "Latin",
+   "native": "Latin",
+   "script": "latin-spaced"
+  },
+  "lb": {
+   "english": "Luxembourgish",
+   "native": "Luxembourgish",
+   "script": "latin-spaced"
+  },
+  "ln": {
+   "english": "Lingala",
+   "native": "Lingala",
+   "script": "latin-spaced"
+  },
+  "lo": {
+   "english": "Lao",
+   "native": "ລາວ",
+   "script": "thai-like"
+  },
+  "lt": {
+   "english": "Lithuanian",
+   "native": "Lietuvių",
+   "script": "latin-spaced"
+  },
+  "lv": {
+   "english": "Latvian",
+   "native": "Latviešu",
+   "script": "latin-spaced"
+  },
+  "mg": {
+   "english": "Malagasy",
+   "native": "Malagasy",
+   "script": "latin-spaced"
+  },
+  "mi": {
+   "english": "Māori",
+   "native": "Māori",
+   "script": "latin-spaced"
+  },
+  "mk": {
+   "english": "Macedonian",
+   "native": "Македонски",
+   "script": "latin-spaced"
+  },
+  "ml": {
+   "english": "Malayalam",
+   "native": "മലയാളം",
+   "script": "latin-spaced"
+  },
+  "mn": {
+   "english": "Mongolian",
+   "native": "Монгол",
+   "script": "latin-spaced"
+  },
+  "mr": {
+   "english": "Marathi",
+   "native": "मराठी",
+   "script": "devanagari-like"
+  },
+  "ms": {
+   "english": "Malay",
+   "native": "Bahasa Melayu",
+   "script": "latin-spaced"
+  },
+  "mt": {
+   "english": "Maltese",
+   "native": "Maltese",
+   "script": "latin-spaced"
+  },
+  "my": {
+   "english": "Burmese",
+   "native": "မြန်မာ",
+   "script": "thai-like"
+  },
+  "ne": {
+   "english": "Nepali",
+   "native": "नेपाली",
+   "script": "devanagari-like"
+  },
+  "nl": {
+   "english": "Dutch",
+   "native": "Nederlands",
+   "script": "latin-spaced"
+  },
+  "nn": {
+   "english": "Norwegian Nynorsk",
+   "native": "Norwegian Nynorsk",
+   "script": "latin-spaced"
+  },
+  "no": {
+   "english": "Norwegian",
+   "native": "Norsk",
+   "script": "latin-spaced"
+  },
+  "oc": {
+   "english": "Occitan",
+   "native": "Occitan",
+   "script": "latin-spaced"
+  },
+  "pa": {
+   "english": "Punjabi",
+   "native": "ਪੰਜਾਬੀ",
+   "script": "latin-spaced"
+  },
+  "pl": {
+   "english": "Polish",
+   "native": "Polski",
+   "script": "latin-spaced"
+  },
+  "ps": {
+   "english": "Pashto",
+   "native": "پښتو",
+   "script": "arabic-script"
+  },
+  "pt": {
+   "english": "Portuguese",
+   "native": "Português",
+   "script": "latin-spaced"
+  },
+  "ro": {
+   "english": "Romanian",
+   "native": "Română",
+   "script": "latin-spaced"
+  },
+  "ru": {
+   "english": "Russian",
+   "native": "Русский",
+   "script": "latin-spaced"
+  },
+  "sa": {
+   "english": "Sanskrit",
+   "native": "संस्कृतम्",
+   "script": "devanagari-like"
+  },
+  "sd": {
+   "english": "Sindhi",
+   "native": "سنڌي",
+   "script": "arabic-script"
+  },
+  "si": {
+   "english": "Sinhala",
+   "native": "සිංහල",
+   "script": "latin-spaced"
+  },
+  "sk": {
+   "english": "Slovak",
+   "native": "Slovenčina",
+   "script": "latin-spaced"
+  },
+  "sl": {
+   "english": "Slovenian",
+   "native": "Slovenščina",
+   "script": "latin-spaced"
+  },
+  "sn": {
+   "english": "Shona",
+   "native": "chiShona",
+   "script": "latin-spaced"
+  },
+  "so": {
+   "english": "Somali",
+   "native": "Soomaali",
+   "script": "latin-spaced"
+  },
+  "sq": {
+   "english": "Albanian",
+   "native": "Shqip",
+   "script": "latin-spaced"
+  },
+  "sr": {
+   "english": "Serbian",
+   "native": "Српски",
+   "script": "latin-spaced"
+  },
+  "su": {
+   "english": "Sundanese",
+   "native": "Sundanese",
+   "script": "latin-spaced"
+  },
+  "sv": {
+   "english": "Swedish",
+   "native": "Svenska",
+   "script": "latin-spaced"
+  },
+  "sw": {
+   "english": "Swahili",
+   "native": "Kiswahili",
+   "script": "latin-spaced"
+  },
+  "ta": {
+   "english": "Tamil",
+   "native": "தமிழ்",
+   "script": "latin-spaced"
+  },
+  "te": {
+   "english": "Telugu",
+   "native": "తెలుగు",
+   "script": "latin-spaced"
+  },
+  "tg": {
+   "english": "Tajik",
+   "native": "Tajik",
+   "script": "latin-spaced"
+  },
+  "th": {
+   "english": "Thai",
+   "native": "ภาษาไทย",
+   "script": "thai-like"
+  },
+  "tk": {
+   "english": "Turkmen",
+   "native": "Turkmen",
+   "script": "latin-spaced"
+  },
+  "tl": {
+   "english": "Tagalog",
+   "native": "Tagalog",
+   "script": "latin-spaced"
+  },
+  "tr": {
+   "english": "Turkish",
+   "native": "Türkçe",
+   "script": "latin-spaced"
+  },
+  "tt": {
+   "english": "Tatar",
+   "native": "Tatar",
+   "script": "latin-spaced"
+  },
+  "uk": {
+   "english": "Ukrainian",
+   "native": "Українська",
+   "script": "latin-spaced"
+  },
+  "ur": {
+   "english": "Urdu",
+   "native": "اردو",
+   "script": "arabic-script"
+  },
+  "uz": {
+   "english": "Uzbek",
+   "native": "Oʻzbek",
+   "script": "latin-spaced"
+  },
+  "vi": {
+   "english": "Vietnamese",
+   "native": "Tiếng Việt",
+   "script": "latin-spaced"
+  },
+  "yi": {
+   "english": "Yiddish",
+   "native": "Yiddish",
+   "script": "latin-spaced"
+  },
+  "yo": {
+   "english": "Yoruba",
+   "native": "Yorùbá",
+   "script": "latin-spaced"
+  },
+  "yue": {
+   "english": "Cantonese",
+   "native": "廣東話",
+   "script": "han"
+  },
+  "zh": {
+   "english": "Chinese",
+   "native": "中文",
+   "script": "han"
+  }
+ },
+ "aliases": {
+  "zh-tw": "zh",
+  "zh-cn": "zh",
+  "zh-hk": "zh",
+  "zh-sg": "zh",
+  "pt-br": "pt",
+  "pt-pt": "pt",
+  "en-us": "en",
+  "en-gb": "en",
+  "nb": "no",
+  "nn": "no",
+  "iw": "he",
+  "jw": "jv",
+  "jv": "jv",
+  "fil": "tl",
+  "in": "id",
+  "zh_hans": "zh",
+  "zh_hant": "zh"
+ }
+}

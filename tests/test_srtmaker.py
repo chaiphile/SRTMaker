@@ -198,6 +198,59 @@ class TestCliHelpers(unittest.TestCase):
         self.assertEqual(cli.chunk_ranges([], S(10)), [])
 
 
+class TestLanguageProfiles(unittest.TestCase):
+    def _seg(self, words, language=None):
+        from types import SimpleNamespace as NS
+        ws = [NS(start=s, end=e, word=w, probability=1.0) for s, e, w in words]
+        return NS(start=words[0][0], end=words[-1][1], text=" ".join(w for _, _, w in words),
+                  words=ws, language=language)
+
+    def test_chinese_no_spaces_and_terminator_split(self):
+        seg = self._seg([(0.0, 0.3, "你"), (0.3, 0.6, "好"), (0.6, 0.9, "世界"),
+                         (0.9, 1.2, "。"), (1.3, 1.6, "再见"), (1.6, 1.9, "！")], "zh")
+        cues = list(cli.cues_from_words([seg]))
+        self.assertEqual([c[2] for c in cues], ["你好世界。", "再见！"])
+
+    def test_german_regression(self):
+        seg = self._seg([(0.0, 0.4, "Hallo"), (0.4, 0.9, "Welt.")], "de")
+        self.assertEqual([c[2] for c in cli.cues_from_words([seg])], ["Hallo Welt."])
+
+    def test_hindi_danda_terminates(self):
+        seg = self._seg([(0.0, 0.5, "राम"), (0.5, 0.8, "आया।"),
+                         (1.0, 1.5, "वह"), (1.5, 1.8, "गया।")], "hi")
+        self.assertEqual(len(list(cli.cues_from_words([seg]))), 2)
+
+    def test_mixed_language_change_flushes(self):
+        zh = self._seg([(0.0, 0.3, "你好")], "zh")
+        en = self._seg([(0.35, 0.6, "hello"), (0.6, 0.9, "world.")], "en")
+        cues = list(cli.cues_from_words([zh, en]))
+        self.assertEqual([c[2] for c in cues], ["你好", "hello world."])
+
+    def test_normalize_code_aliases(self):
+        from language_profiles import normalize_code
+        self.assertEqual(normalize_code("zh-TW"), "zh")
+        self.assertEqual(normalize_code("pt_BR"), "pt")
+        self.assertEqual(normalize_code("EN-us"), "en")
+        self.assertEqual(normalize_code("auto"), "auto")
+        self.assertEqual(normalize_code("xx"), "xx")
+
+    def test_count_weighted_scripts(self):
+        from language_profiles import count_weighted, get_profile
+        fa = get_profile("fa")
+        self.assertEqual(count_weighted("می‌شود", fa), 5)  # ZWNJ counts 0
+        hi = get_profile("hi")
+        self.assertLess(count_weighted("नमस्ते", hi), len("नमस्ते"))  # marks skipped
+        han = get_profile("zh")
+        self.assertEqual(count_weighted("你好", han), 2.0)
+
+    def test_languages_json_loaded(self):
+        import language_profiles as lp
+        self.assertGreaterEqual(len(lp.LANGUAGES), 100)
+        self.assertEqual(lp.LANGUAGES["yue"]["native"], "廣東話")
+        self.assertEqual(lp.get_profile("zh")["max_chars_per_line"], 16)
+        self.assertEqual(lp.get_profile("xx-unknown")["max_chars_per_line"], 42)
+
+
 class TestI18n(unittest.TestCase):
     def test_exactly_three_ui_languages(self):
         self.assertEqual(set(gui.UI_LANGUAGES), {"en", "de", "fa"})

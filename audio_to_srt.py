@@ -27,6 +27,10 @@ import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
+from language_profiles import (count_weighted, ends_with_terminator,
+                               get_profile, join_fragments, known_codes,
+                               normalize_code)
+
 # Keep everything offline if requested (set before importing huggingface_hub users)
 if "--offline" in sys.argv:
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -48,10 +52,19 @@ def _add_cuda_dll_dirs() -> None:
     are not on PATH by default; the nvidia-*-cu12 wheels put them under
     site-packages/nvidia/<pkg>/bin. Register them before loading a model.
     """
+    if sys.platform != "win32":
+        return
     import site
 
     bin_dirs: list[str] = []
-    for base in site.getsitepackages():
+    roots = list(site.getsitepackages())
+    meipass = getattr(sys, "_MEIPASS", None)  # frozen (PyInstaller) layout
+    if meipass:
+        roots += [meipass, str(Path(meipass) / "_internal")]
+    if getattr(sys, "frozen", False):
+        exe_dir = str(Path(sys.executable).resolve().parent)
+        roots += [exe_dir, str(Path(exe_dir) / "_internal")]
+    for base in roots:
         nvidia_dir = Path(base) / "nvidia"
         if not nvidia_dir.is_dir():
             continue
@@ -360,45 +373,97 @@ def decode_audio_16k(path: Path):
     return np.concatenate(chunks).astype(np.float32, copy=False) if chunks else np.empty(0, dtype=np.float32)
 
 
-_TERMINAL = (".", "!", "?", "…", "؟")
+_TERMINAL = (".", "!", "?", "…", "؟")  # legacy Latin default profile terminators
 
 
-def cues_from_words(segments):
-    """Yield (start, end, text) cues built from word-level timestamps.
+def _profile_for_segment(seg, profile_resolver=None) -> dict:
+    if profile_resolver is not None:
+        profile = profile_resolver(seg)
+        if profile:
+            return profile
+    # Backend default language is German (compat); mixed segments carry
+    # their own detected language.
+    return get_profile(getattr(seg, "language", None) or "de")
 
-    Whisper's segment timestamps often stretch a cue until the next segment
-    starts (back-to-back subtitles, wrong times) and can occasionally span
-    minutes. Word timestamps give each word's real start/end, so cues built
-    from them start/end when the speech actually does.
+
+def _cues_from_words_rich(segments, profile_resolver=None):
+    """Yield (start, end, text, profile, weighted_chars) cues from words.
+
+    Profile-aware (see language_profiles.py): no-space scripts (zh/ja/th)
+    are joined without spaces, terminators/limits come from the segment's
+    language profile, and a language switch flushes the cue. Whisper's
+    segment timestamps often stretch a cue until the next segment starts
+    (back-to-back, sometimes minutes long); word timestamps do not.
     """
     buf: list[tuple[float, float, str]] = []
+    buf_profile = get_profile("de")
+    buf_lang = None
+    buf_weight = 0.0
 
-    def flush():
-        if buf:
-            yield (buf[0][0], buf[-1][1], " ".join(w for _, _, w in buf).strip())
-            buf.clear()
+    def take():
+        nonlocal buf_weight
+        if not buf:
+            return None
+        text = join_fragments([w for _, _, w in buf], buf_profile).strip()
+        cue = (buf[0][0], buf[-1][1], text, buf_profile, buf_weight) if text else None
+        buf.clear()
+        buf_weight = 0.0
+        return cue
 
     for seg in segments:
+        seg_lang = getattr(seg, "language", None)
+        profile = _profile_for_segment(seg, profile_resolver)
         for w in (seg.words or []):
             text = w.word.strip()
             if not text:
                 continue
-            if buf and w.start - buf[-1][1] >= 0.5:  # pause -> new cue
-                yield from flush()
+            if buf and seg_lang and buf_lang and seg_lang != buf_lang:
+                cue = take()
+                if cue:
+                    yield cue
+            if buf and w.start - buf[-1][1] >= buf_profile.get("pause_flush_s", 0.5):
+                cue = take()  # pause -> new cue
+                if cue:
+                    yield cue
+            if not buf:
+                buf_profile = profile
+                buf_lang = seg_lang
+                buf_weight = 0.0
             buf.append((w.start, w.end, text))
+            buf_weight += count_weighted(text, buf_profile)
             dur = buf[-1][1] - buf[0][0]
-            chars = sum(len(x) + 1 for _, _, x in buf)
-            if text.endswith(_TERMINAL) and dur >= 0.5:
-                yield from flush()
-            elif dur >= 6.0 or chars >= 84:
-                yield from flush()
-    yield from flush()
+            if ends_with_terminator(text, buf_profile) and dur >= 0.5:
+                cue = take()
+                if cue:
+                    yield cue
+            elif (buf_weight >= 2 * buf_profile.get("max_chars_per_line", 42)
+                  or dur >= buf_profile.get("max_duration_s", 6.0)):
+                cue = take()
+                if cue:
+                    yield cue
+    cue = take()
+    if cue:
+        yield cue
 
 
-def adjusted_end(start: float, end: float, next_start) -> float:
-    """Pad cue end a little and guarantee >=0.9s display, leaving an 80ms
-    gap before the next cue so subtitles never butt against each other."""
-    desired = max(end + 0.12, start + 0.9)
+def cues_from_words(segments, profile_resolver=None):
+    """Yield (start, end, text) cues built from word-level timestamps."""
+    for start, end, text, _profile, _weight in _cues_from_words_rich(segments, profile_resolver):
+        yield (start, end, text)
+
+
+def adjusted_end(start: float, end: float, next_start, profile=None,
+                 weighted_chars=None) -> float:
+    """Pad cue end a little and guarantee a readable minimum display time
+    (profile min duration / chars-per-second), leaving an 80ms gap before
+    the next cue so subtitles never butt against each other."""
+    if profile is None:
+        min_dur = 0.9
+    else:
+        min_dur = float(profile.get("min_duration_s", 1.0))
+        if weighted_chars:
+            min_dur = max(min_dur, weighted_chars / float(profile.get("max_cps", 17)))
+    desired = max(end + 0.12, start + min_dur)
     if next_start is not None:
         limit = next_start - 0.08
         if desired > limit:
@@ -408,19 +473,25 @@ def adjusted_end(start: float, end: float, next_start) -> float:
     return desired
 
 
-def adjusted_word_cues(segments):
+def adjusted_word_cues(segments, profile_resolver=None):
     """Word cues with padded, non-overlapping ends (needs 1-cue lookahead)."""
     pending = None
-    for cue in cues_from_words(segments):
+    for cue in _cues_from_words_rich(segments, profile_resolver):
         if pending is not None:
-            yield (pending[0], adjusted_end(pending[0], pending[1], cue[0]), pending[2])
+            yield (pending[0],
+                   adjusted_end(pending[0], pending[1], cue[0], pending[3], pending[4]),
+                   pending[2])
         pending = cue
     if pending is not None:
-        yield (pending[0], adjusted_end(pending[0], pending[1], None), pending[2])
+        yield (pending[0],
+               adjusted_end(pending[0], pending[1], None, pending[3], pending[4]),
+               pending[2])
 
 
-def write_word_cues(f, segments, fmt: str = "srt", verbose: bool = True) -> int:
-    return write_cues(f, adjusted_word_cues(segments), fmt=fmt, verbose=verbose)
+def write_word_cues(f, segments, fmt: str = "srt", verbose: bool = True,
+                    profile_resolver=None) -> int:
+    return write_cues(f, adjusted_word_cues(segments, profile_resolver),
+                      fmt=fmt, verbose=verbose)
 
 
 def chunk_ranges(intervals, total_samples, max_span_s=27.0, max_gap_s=4.0, sr=16000):
@@ -501,7 +572,7 @@ def transcribe_mixed(model, audio, beam_size=5, verbose: bool = True, vad_thresh
             words = [NS(start=w.start + offset, end=w.end + offset,
                         word=w.word, probability=w.probability) for w in (seg.words or [])]
             all_segments.append(NS(start=seg.start + offset, end=seg.end + offset,
-                                   text=seg.text, words=words))
+                                   text=seg.text, words=words, language=info.language))
     return all_segments, NS(language="mixed (per-chunk)", language_probability=1.0, duration=duration)
 
 
@@ -531,6 +602,22 @@ def transcribe_file(model, audio: Path, out_path: Path, language: str, timing: s
         if verbose:
             print(f"Audio enhancement ({audio_mode}) applied.")
     opts = decoding_options(audio_mode)
+    # Normalise aliases (zh-TW -> zh, pt_BR -> pt, ...); unknown codes fall
+    # back to auto-detect with a warning instead of a cryptic model error.
+    detected = {"language": None}
+    if language not in ("auto", "mixed"):
+        normalized = normalize_code(language)
+        if normalized in known_codes():
+            language = normalized
+            detected["language"] = normalized
+        else:
+            print(f"WARNING: unknown language code {language!r}; using auto-detect.")
+            language = "auto"
+
+    def _profile_resolver(seg):
+        lang = getattr(seg, "language", None) or detected["language"] or "de"
+        return get_profile(lang)
+
     if language == "mixed":
         segments, info = transcribe_mixed(model, audio_array, beam_size=beam_size, verbose=verbose,
                                           vad_threshold=opts["vad_parameters"].get("threshold", 0.5),
@@ -549,6 +636,7 @@ def transcribe_file(model, audio: Path, out_path: Path, language: str, timing: s
             without_timestamps=False,
             word_timestamps=(timing == "words"),
         )
+    detected["language"] = getattr(info, "language", None) or detected["language"]
     if verbose:
         print(f"Detected language: {info.language} (p={info.language_probability:.0%}), "
               f"duration: {info.duration:.1f}s")
@@ -556,7 +644,8 @@ def transcribe_file(model, audio: Path, out_path: Path, language: str, timing: s
     try:
         with tmp_path.open("w", encoding="utf-8", newline="\n") as f:
             if timing == "words":
-                count = write_word_cues(f, segments, fmt=output_format, verbose=verbose)
+                count = write_word_cues(f, segments, fmt=output_format, verbose=verbose,
+                                        profile_resolver=_profile_resolver)
             elif output_format == "vtt":
                 count = write_vtt(segments, f, verbose=verbose)
             else:
@@ -580,8 +669,18 @@ def _init_worker(model_id: str, device: str, compute: str, offline: bool) -> Non
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
         os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
     from faster_whisper import WhisperModel
-    _WORKER_MODEL = WhisperModel(model_id, device=device, compute_type=compute,
-                                 local_files_only=offline)
+    try:
+        _WORKER_MODEL = WhisperModel(model_id, device=device, compute_type=compute,
+                                     local_files_only=offline)
+    except Exception:
+        if device != "cuda":
+            raise
+        # Auto-selected CUDA but the libs/driver are unusable: fall back to
+        # CPU instead of failing the whole batch (non-technical users).
+        print("WARNING: CUDA model load failed in worker; retrying on CPU (int8).",
+              file=sys.stderr)
+        _WORKER_MODEL = WhisperModel(model_id, device="cpu", compute_type="int8",
+                                     local_files_only=offline)
 
 
 def _worker_transcribe(task: dict) -> dict:
@@ -638,8 +737,9 @@ def main() -> int:
     ap.add_argument("--model", default="large-v3-turbo",
                     help="Whisper model: tiny|base|small|medium|large-v3-turbo|large-v3 (default: large-v3-turbo)")
     ap.add_argument("--language", default="de",
-                    help="Language code, e.g. de, en, fa (default: de). 'auto' detects once from the start; "
-                         "'mixed' detects the language per chunk for multilingual recordings.")
+                    help="Language code, e.g. de, en, fa; aliases like zh-TW/pt-BR accepted (default: de "
+                         "for compatibility — the GUI defaults new installs to 'auto'). 'auto' detects "
+                         "once from the start; 'mixed' detects the language per chunk.")
     ap.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"], help="default: auto")
     ap.add_argument("--output-dir", default=None, help="Where to put output files (default: next to each audio file)")
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing output file")
@@ -704,8 +804,21 @@ def main() -> int:
         model = WhisperModel(args.model, device=device, compute_type=compute,
                              local_files_only=args.offline)
     except Exception as e:
-        print(f"ERROR loading model: {e}\nTip: run once online, or download '{args.model}' first.", file=sys.stderr)
-        return 1
+        if device == "cuda" and args.device == "auto":
+            # CUDA was auto-selected but libs/driver are unusable: retry on
+            # CPU (int8) instead of failing — the common case on user PCs.
+            print(f"WARNING: CUDA model load failed ({e}); retrying on CPU (int8).",
+                  file=sys.stderr)
+            device, compute = "cpu", "int8"
+            try:
+                model = WhisperModel(args.model, device=device, compute_type=compute,
+                                     local_files_only=args.offline)
+            except Exception as e2:
+                print(f"ERROR loading model: {e2}\nTip: run once online, or download '{args.model}' first.", file=sys.stderr)
+                return 1
+        else:
+            print(f"ERROR loading model: {e}\nTip: run once online, or download '{args.model}' first.", file=sys.stderr)
+            return 1
     print(f"Model ready in {time.time()-t0:.1f}s. Files: {len(files)}")
 
     for audio, out_path in plans:
@@ -728,4 +841,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+
+    multiprocessing.freeze_support()  # required for frozen (PyInstaller) worker spawn
     raise SystemExit(main())
