@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""SRTMaker 1.5.0 — desktop GUI for offline audio/video -> .srt transcription.
+"""SRTMaker 1.6.0 — desktop GUI for offline audio/video -> .srt transcription.
 
 Front-end for audio_to_srt.py (faster-whisper, fully offline after the
 first model download). The UI is available in English, German and Persian
 (switchable in the top-right corner; the choice is persisted together with
-the other settings in srtmaker_settings.json next to this file).
+the other settings in srtmaker_settings.json — next to this file in
+portable/dev use, or under %LOCALAPPDATA%\\SRTMaker in the installed build).
 
-Launch with SRTMaker.bat (or the Desktop shortcut), or:
+Windows only. Launch with SRTMaker.bat (or the Desktop shortcut), the
+installed SRTMaker.exe, or:
   .venv\\Scripts\\pythonw.exe srtmaker.py
 """
 from __future__ import annotations
@@ -29,10 +31,40 @@ except Exception:  # drag-and-drop is optional; file picker always works
     TkinterDnD = None  # type: ignore
     HAS_DND = False
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 SCRIPT_DIR = Path(__file__).resolve().parent
 BACKEND_SCRIPT = SCRIPT_DIR / "audio_to_srt.py"
-SETTINGS_PATH = SCRIPT_DIR / "srtmaker_settings.json"
+
+
+def _default_settings_path() -> Path:
+    # Frozen (installed) builds live in read-only Program Files, so settings
+    # go to the per-user app-data folder; dev/portable builds keep the
+    # historical beside-the-script location.
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        return Path(base) / "SRTMaker" / "srtmaker_settings.json"
+    return SCRIPT_DIR / "srtmaker_settings.json"
+
+
+SETTINGS_PATH = _default_settings_path()
+LEGACY_SETTINGS_PATH = SCRIPT_DIR / "srtmaker_settings.json"
+
+
+def resolve_settings_path() -> Path:
+    """Settings file to load: the current path if present, else a legacy
+    beside-the-executable file (migrated on next save)."""
+    if SETTINGS_PATH.exists() or SETTINGS_PATH == LEGACY_SETTINGS_PATH \
+            or not LEGACY_SETTINGS_PATH.exists():
+        return SETTINGS_PATH
+    return LEGACY_SETTINGS_PATH
+
+
+def frozen_backend_exe() -> Path | None:
+    """Path to the frozen backend executable, or None in dev mode."""
+    if not getattr(sys, "frozen", False):
+        return None
+    exe = Path(sys.executable).resolve().parent / "SRTMakerBackend.exe"
+    return exe if exe.exists() else None
 SUPPORTED_EXTS = {".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".mp4", ".mkv"}
 
 # name -> (model, language, compute)
@@ -81,6 +113,61 @@ def parse_jobs(value) -> int:
 
 UI_LANGUAGES = {"en": "English", "de": "Deutsch", "fa": "فارسی"}  # code -> native display name
 
+# --- spoken-language picker data (from language_profiles / languages.json) --
+try:
+    from language_profiles import LANGUAGES as _SPOKEN_LANGUAGES
+    from language_profiles import known_codes as _known_spoken_codes
+    from language_profiles import normalize_code as _normalize_spoken_code
+except Exception:  # degraded fallback if the data module is unavailable
+    _SPOKEN_LANGUAGES = {
+        "en": {"english": "English", "native": "English"},
+        "de": {"english": "German", "native": "Deutsch"},
+        "fa": {"english": "Persian", "native": "فارسی"},
+    }
+
+    def _normalize_spoken_code(raw):  # noqa: E731
+        return str(raw or "").strip().lower().replace("_", "-").split("-", 1)[0]
+
+    def _known_spoken_codes():  # noqa: E731
+        return set(_SPOKEN_LANGUAGES)
+
+
+SPECIAL_LANGUAGE_LABELS = {"auto": "Auto-detect", "mixed": "Mixed languages"}
+
+
+def known_language_codes() -> set[str]:
+    return set(_known_spoken_codes()) | set(SPECIAL_LANGUAGE_LABELS)
+
+
+def format_language_option(code: str) -> str:
+    """Display string for a spoken-language code, e.g. '中文 · Chinese (zh)'."""
+    code = _normalize_spoken_code(code) if code else ""
+    if code in SPECIAL_LANGUAGE_LABELS:
+        return f"{SPECIAL_LANGUAGE_LABELS[code]} ({code})"
+    entry = _SPOKEN_LANGUAGES.get(code) or {}
+    native, english = entry.get("native", ""), entry.get("english", "")
+    if native and english and native != english:
+        return f"{native} · {english} ({code})"
+    return f"{native or english or code} ({code})"
+
+
+def language_options() -> list[str]:
+    """All picker entries: the two special modes first, then every Whisper
+    language sorted by English name."""
+    options = [format_language_option(c) for c in SPECIAL_LANGUAGE_LABELS]
+    codes = sorted(_SPOKEN_LANGUAGES,
+                   key=lambda c: (_SPOKEN_LANGUAGES[c].get("english", c).casefold(), c))
+    return options + [format_language_option(c) for c in codes]
+
+
+def parse_language_selection(text) -> str:
+    """Extract/normalise the bare code from picker text or typed input."""
+    candidate = str(text or "").strip()
+    m = re.search(r"\(([^()]*)\)\s*$", candidate)
+    if m:
+        candidate = m.group(1).strip()
+    return _normalize_spoken_code(candidate)
+
 STRINGS = {
     "en": {
         "files_frame": "Audio / video files",
@@ -124,6 +211,7 @@ STRINGS = {
         "process_ended": "Process ended with exit code {rc} (see log above).",
         "cleaned_tmp": "Removed {n} orphaned partial subtitle file(s) (.srt.tmp).",
         "warn_no_files": "Add at least one audio/video file first.",
+        "warn_unknown_language": "Unknown language code '{code}'. Auto-detect will be used instead.",
         "backend_missing": "Backend not found:\n{path}",
         "start_error": "Could not start transcription:\n{err}",
         "done_text": "Done! Output file(s):\n\n{paths}",
@@ -203,6 +291,7 @@ STRINGS = {
         "process_ended": "Prozess endete mit Exit-Code {rc} (siehe Protokoll oben).",
         "cleaned_tmp": "{n} verwaiste Teil-Untertiteldatei(en) (.srt.tmp) entfernt.",
         "warn_no_files": "Füge zuerst mindestens eine Audio-/Videodatei hinzu.",
+        "warn_unknown_language": "Unbekannter Sprachcode '{code}'. Stattdessen wird Auto-Erkennung verwendet.",
         "backend_missing": "Backend nicht gefunden:\n{path}",
         "start_error": "Transkription konnte nicht gestartet werden:\n{err}",
         "done_text": "Fertig! Ausgabedatei(en):\n\n{paths}",
@@ -282,6 +371,7 @@ STRINGS = {
         "process_ended": "فرایند با کد خروج {rc} پایان یافت (گزارش بالا را ببینید).",
         "cleaned_tmp": "{n} فایل زیرنویس ناقص رها‌شده (.srt.tmp) حذف شد.",
         "warn_no_files": "حداقل یک فایل صوتی/تصویری اضافه کنید.",
+        "warn_unknown_language": "کد زبان «{code}» ناشناخته است. به‌جای آن تشخیص خودکار به کار می‌رود.",
         "backend_missing": "بک‌اند پیدا نشد:\n{path}",
         "start_error": "شروع رونویسی ممکن نشد:\n{err}",
         "done_text": "تمام شد! فایل(های) خروجی:\n\n{paths}",
@@ -333,7 +423,11 @@ def resolve_python() -> str:
 def build_command(files, model, language, compute, output_dir=None, overwrite=False, offline=False,
                   device="auto", timing="words", beam_size=5, output_format="srt", jobs=1,
                   audio_mode="none") -> list[str]:
-    cmd = [resolve_python(), "-u", str(BACKEND_SCRIPT)]
+    backend_exe = frozen_backend_exe()
+    if backend_exe is not None:  # installed build: backend is its own exe
+        cmd = [str(backend_exe)]
+    else:
+        cmd = [resolve_python(), "-u", str(BACKEND_SCRIPT)]
     cmd += [str(f) for f in files]
     cmd += ["--model", model, "--language", language, "--compute", compute,
             "--device", device, "--timing", timing, "--beam-size", str(beam_size)]
@@ -367,12 +461,14 @@ def line_duration_seconds(line: str):
 
 # --------------------------------------------------------------- settings
 def default_settings() -> dict:
+    # New installs default to Auto-detect (worldwide); existing saved
+    # choices (e.g. German) are preserved by load_settings below.
     return {
         "ui_language": "en",
-        "preset": "German",
-        "model": PRESETS["German"][0],
-        "language": PRESETS["German"][1],
-        "compute": PRESETS["German"][2],
+        "preset": "Auto-detect",
+        "model": PRESETS["Auto-detect"][0],
+        "language": PRESETS["Auto-detect"][1],
+        "compute": PRESETS["Auto-detect"][2],
         "device": "auto",
         "timing": "words",
         "beam_size": 5,
@@ -406,7 +502,7 @@ def load_settings(path: Path = SETTINGS_PATH) -> dict:
     if state["ui_language"] not in UI_LANGUAGES:
         state["ui_language"] = "en"
     if state["preset"] not in PRESETS:
-        state["preset"] = "German"
+        state["preset"] = "Auto-detect"
     if state["compute"] not in COMPUTE_CHOICES:
         state["compute"] = "auto"
     if state["device"] not in DEVICE_CHOICES:
@@ -451,12 +547,15 @@ class SRTMakerApp:
         self._run_jobs = 1
         self._run_completed = 0
 
-        settings = load_settings()
+        settings = load_settings(resolve_settings_path())
         self.ui_lang = settings["ui_language"]
         self.var_ui_lang_name = tk.StringVar(value=UI_LANGUAGES[self.ui_lang])
         self.var_preset = tk.StringVar(value=settings["preset"])
         self.var_model = tk.StringVar(value=settings["model"])
         self.var_language = tk.StringVar(value=settings["language"])
+        self.var_language_display = tk.StringVar(
+            value=format_language_option(settings["language"]))
+        self._syncing_language_display = False
         self.var_compute = tk.StringVar(value=settings["compute"])
         self.var_device = tk.StringVar(value=settings["device"])
         self.timing_mode = tk.StringVar(value=settings.get("timing", "words"))  # "words" or "segments"
@@ -548,8 +647,15 @@ class SRTMakerApp:
         # Row 1: Language code | Compute
         self.lbl_language = ttk.Label(self.frame_settings, text="")
         self.lbl_language.grid(row=1, column=0, padx=6, pady=3, sticky="e")
-        ttk.Entry(self.frame_settings, textvariable=self.var_language).grid(
-            row=1, column=1, pady=3, sticky="ew")
+        self.cmb_language = ttk.Combobox(
+            self.frame_settings, textvariable=self.var_language_display,
+            values=language_options(), width=28)
+        self.cmb_language.grid(row=1, column=1, pady=3, sticky="ew")
+        self.cmb_language.bind("<<ComboboxSelected>>",
+                               lambda e: self._sync_language_from_display())
+        self.cmb_language.bind("<FocusOut>", lambda e: self._sync_language_from_display())
+        self.cmb_language.bind("<Return>", lambda e: self._sync_language_from_display())
+        self.cmb_language.bind("<KeyRelease>", self._filter_language_options)
         self.lbl_compute = ttk.Label(self.frame_settings, text="")
         self.lbl_compute.grid(row=1, column=2, padx=6, pady=3, sticky="e")
         ttk.Combobox(self.frame_settings, textvariable=self.var_compute,
@@ -818,11 +924,35 @@ class SRTMakerApp:
         self.add_files(list(paths))
 
     # --------------------------------------------------------------- presets
+    def _sync_language_from_display(self):
+        if self._syncing_language_display:
+            return
+        code = parse_language_selection(self.var_language_display.get())
+        if code:
+            self.var_language.set(code)
+
+    def _set_language_display(self, code):
+        self._syncing_language_display = True
+        try:
+            self.var_language_display.set(format_language_option(code))
+        finally:
+            self._syncing_language_display = False
+
+    def _filter_language_options(self, _event=None):
+        text = self.var_language_display.get().strip().casefold()
+        options = language_options()
+        if text:
+            filtered = [o for o in options if text in o.casefold()][:60]
+            options = filtered or options[:60]
+        self.cmb_language.configure(values=options)
+
     def on_preset_change(self):
         model, language, compute = PRESETS[self.var_preset.get()]
         self.var_model.set(model)
         self.var_language.set(language)
         self.var_compute.set(compute)
+        if hasattr(self, "var_language_display"):
+            self._set_language_display(language)
         self._update_preset_info()
         self._save_settings()
 
@@ -848,6 +978,7 @@ class SRTMakerApp:
 
     # ------------------------------------------------------------- processes
     def build_current_command(self):
+        self._sync_language_from_display()
         out_fmt = self.var_output_format.get().strip().lower()
         return build_command(
             self.files,
@@ -871,6 +1002,15 @@ class SRTMakerApp:
         if not self.files:
             messagebox.showwarning("SRTMaker", self.t("warn_no_files"))
             return
+        self._sync_language_from_display()
+        lang_code = self.var_language.get().strip()
+        if lang_code not in known_language_codes():
+            messagebox.showwarning(
+                "SRTMaker",
+                self.t("warn_unknown_language",
+                       code=self.var_language_display.get().strip() or lang_code))
+            self.var_language.set("auto")
+            self._set_language_display("auto")
         if not BACKEND_SCRIPT.exists():
             messagebox.showerror("SRTMaker", self.t("backend_missing", path=str(BACKEND_SCRIPT)))
             return
@@ -1167,6 +1307,9 @@ class SRTMakerApp:
 
 
 def main():
+    import multiprocessing
+
+    multiprocessing.freeze_support()  # required for frozen worker spawn
     try:  # crisper widgets on high-DPI displays (Windows only, best effort)
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(2)

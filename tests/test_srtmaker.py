@@ -7,6 +7,7 @@ No GPU, model download or display is required.
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from string import Formatter
 
@@ -278,6 +279,66 @@ class TestI18n(unittest.TestCase):
                 self.assertIn(key, gui.STRINGS[lang])
 
 
+class TestLanguagePicker(unittest.TestCase):
+    def test_format_and_parse_roundtrip(self):
+        for code in ("en", "de", "fa", "zh", "ja", "yue", "auto", "mixed"):
+            self.assertEqual(gui.parse_language_selection(gui.format_language_option(code)), code)
+
+    def test_parse_aliases_and_codes(self):
+        self.assertEqual(gui.parse_language_selection("中文 · Chinese (zh)"), "zh")
+        self.assertEqual(gui.parse_language_selection("zh-TW"), "zh")
+        self.assertEqual(gui.parse_language_selection("pt_BR"), "pt")
+        self.assertEqual(gui.parse_language_selection("fa"), "fa")
+        self.assertEqual(gui.parse_language_selection(""), "")
+
+    def test_options_cover_whisper_codes(self):
+        options = gui.language_options()
+        self.assertGreaterEqual(len(options), 100)
+        self.assertIn("Auto-detect (auto)", options)
+
+    def test_new_install_defaults_to_auto_detect(self):
+        defaults = gui.default_settings()
+        self.assertEqual(defaults["preset"], "Auto-detect")
+        self.assertEqual(defaults["language"], "auto")
+
+    def test_saved_german_preset_preserved(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "s.json"
+            path.write_text('{"preset": "German", "language": "de"}', encoding="utf-8")
+            loaded = gui.load_settings(path)
+            self.assertEqual(loaded["preset"], "German")
+            self.assertEqual(loaded["language"], "de")
+
+
+class TestFrozenPaths(unittest.TestCase):
+    def test_dev_settings_path_beside_script(self):
+        self.assertFalse(getattr(sys, "frozen", False))
+        self.assertEqual(gui.SETTINGS_PATH, gui.SCRIPT_DIR / "srtmaker_settings.json")
+
+    def test_frozen_settings_path_in_localappdata(self):
+        import os
+        old = getattr(sys, "frozen", None)
+        with tempfile.TemporaryDirectory() as td:
+            try:
+                sys.frozen = True  # type: ignore[attr-defined]
+                with unittest.mock.patch.dict(os.environ, {"LOCALAPPDATA": td}):
+                    path = gui._default_settings_path()
+                self.assertEqual(path, Path(td) / "SRTMaker" / "srtmaker_settings.json")
+            finally:
+                if old is None:
+                    del sys.frozen  # type: ignore[attr-defined]
+                else:
+                    sys.frozen = old  # type: ignore[attr-defined]
+
+    def test_frozen_build_command_uses_backend_exe(self):
+        fake_exe = Path("C:/SRTMaker/SRTMakerBackend.exe")
+        with unittest.mock.patch.object(gui, "frozen_backend_exe", return_value=fake_exe):
+            cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True)
+        self.assertEqual(cmd[0], str(fake_exe))
+        self.assertNotIn("-u", cmd)
+        self.assertFalse(any(c.endswith("audio_to_srt.py") for c in cmd))
+
+
 class TestSettings(unittest.TestCase):
     def test_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
@@ -307,7 +368,7 @@ class TestSettings(unittest.TestCase):
                             '"audio_mode": "bogus"}', encoding="utf-8")
             loaded = gui.load_settings(path)
             self.assertEqual(loaded["ui_language"], "en")
-            self.assertEqual(loaded["preset"], "German")
+            self.assertEqual(loaded["preset"], "Auto-detect")
             self.assertEqual(loaded["compute"], "auto")
             self.assertEqual(loaded["audio_mode"], "none")
 
