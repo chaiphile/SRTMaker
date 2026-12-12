@@ -1,0 +1,263 @@
+"""Unit tests for SRTMaker GUI helpers, CLI helpers, i18n and settings.
+
+Run from the project root with the project venv:
+    .\\.venv\\Scripts\\python.exe -m unittest discover -s tests -v
+No GPU, model download or display is required.
+"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from string import Formatter
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import audio_to_srt as cli  # noqa: E402
+import srtmaker as gui  # noqa: E402
+
+
+class TestBuildCommand(unittest.TestCase):
+    def test_persian_preset(self):
+        cmd = gui.build_command([Path("a.mp4")], *gui.PRESETS["Persian"], "", True)
+        self.assertEqual(cmd[cmd.index("--language") + 1], "fa")
+        self.assertEqual(cmd[cmd.index("--compute") + 1], "int8_float16")
+        self.assertIn("Abol0pati/whisper-large-v3-turbo-persian-ct2", cmd)
+        self.assertIn("--overwrite", cmd)
+        self.assertNotIn("--output-dir", cmd)
+        self.assertNotIn("--offline", cmd)
+
+    def test_mixed_preset_and_offline(self):
+        cmd = gui.build_command([Path("x.mp4")], *gui.PRESETS["Mixed languages"],
+                                "out", False, offline=True)
+        self.assertEqual(cmd[cmd.index("--language") + 1], "mixed")
+        self.assertEqual(cmd[cmd.index("--output-dir") + 1], "out")
+        self.assertIn("--offline", cmd)
+        self.assertNotIn("--overwrite", cmd)
+
+    def test_german_preset(self):
+        cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True)
+        self.assertEqual(cmd[cmd.index("--language") + 1], "de")
+        self.assertEqual(cmd[cmd.index("--model") + 1], "large-v3-turbo")
+
+    def test_jobs_flag(self):
+        cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True, jobs=3)
+        self.assertEqual(cmd[cmd.index("--jobs") + 1], "3")
+        default_cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True)
+        self.assertNotIn("--jobs", default_cmd)
+
+    def test_parse_jobs_clamps(self):
+        self.assertEqual(gui.parse_jobs("4"), 4)
+        self.assertEqual(gui.parse_jobs(0), 1)
+        self.assertEqual(gui.parse_jobs(999), 16)
+        self.assertEqual(gui.parse_jobs("bogus"), 1)
+
+    def test_audio_mode_flag(self):
+        cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True,
+                                audio_mode="noisy")
+        self.assertEqual(cmd[cmd.index("--audio-mode") + 1], "noisy")
+        cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True,
+                                audio_mode="movie")
+        self.assertEqual(cmd[cmd.index("--audio-mode") + 1], "movie")
+        default_cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True)
+        self.assertNotIn("--audio-mode", default_cmd)
+
+
+class TestParsers(unittest.TestCase):
+    def test_timestamp(self):
+        self.assertEqual(gui.line_timestamp_seconds("[01:02:03,500 --> 01:02:04,000] Hallo"), 3723.5)
+        self.assertIsNone(gui.line_timestamp_seconds("Loading model ..."))
+
+    def test_duration(self):
+        self.assertEqual(
+            gui.line_duration_seconds("Detected language: de (p=100%), duration: 7488.7s"), 7488.7)
+        self.assertIsNone(gui.line_duration_seconds("no duration here"))
+
+
+class TestCliHelpers(unittest.TestCase):
+    def test_fmt_ts(self):
+        self.assertEqual(cli.fmt_ts(3661.5), "01:01:01,500")
+        self.assertEqual(cli.fmt_ts(0), "00:00:00,000")
+
+    def test_write_cues_quiet(self):
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace as NS
+        segs = [NS(start=0.0, end=1.0, text=" Hallo Welt. ", words=[])]
+        out = io.StringIO()
+        loud = io.StringIO()
+        with redirect_stdout(loud):
+            cli.write_cues(out, cli.cues_from_segments(segs), fmt="txt")
+        self.assertIn("[00:00:00,000 -->", loud.getvalue())  # verbose default prints progress lines
+        out2 = io.StringIO()
+        quiet = io.StringIO()
+        with redirect_stdout(quiet):
+            cli.write_cues(out2, cli.cues_from_segments(segs), fmt="txt", verbose=False)
+        self.assertEqual(quiet.getvalue(), "")
+        self.assertEqual(out2.getvalue(), "Hallo Welt.\n")
+
+    def test_enhance_audio_quiet_boosts_and_preserves_length(self):
+        import numpy as np
+        sr = 16000
+        t = np.arange(sr) / sr
+        quiet_sine = (0.01 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+        out = cli.enhance_audio(quiet_sine, "quiet")
+        self.assertEqual(len(out), len(quiet_sine))
+        self.assertGreater(float(np.sqrt(np.mean(out ** 2))),
+                           5 * float(np.sqrt(np.mean(quiet_sine ** 2))))
+        self.assertLessEqual(float(np.max(np.abs(out))), 0.99)
+        # none mode is untouched; empty input is safe in every mode
+        self.assertTrue(np.array_equal(cli.enhance_audio(quiet_sine, "none"), quiet_sine))
+        self.assertEqual(len(cli.enhance_audio(np.empty(0, dtype=np.float32), "noisy")), 0)
+        # shorter than one 25 ms analysis frame must not crash
+        tiny = (0.01 * np.sin(np.arange(100) * 0.1)).astype(np.float32)
+        self.assertEqual(len(cli.enhance_audio(tiny, "quiet")), 100)
+
+    def test_normalize_sparse_speech_uses_speech_not_noise_floor(self):
+        import numpy as np
+        rng = np.random.default_rng(1)
+        sr = 16000
+        audio = (0.001 * rng.standard_normal(60 * sr)).astype(np.float32)
+        t = np.arange(2 * sr) / sr
+        audio[-2 * sr:] += (0.01 * np.sin(2 * np.pi * 200 * t)).astype(np.float32)
+        out = cli._normalize_level(audio)
+        noise_rms = float(np.sqrt(np.mean(out[: 30 * sr] ** 2)))
+        self.assertLess(noise_rms, 0.05)  # was 0.10 when gain keyed off the noise floor (p95)
+        self.assertGreater(float(np.sqrt(np.mean(out[-2 * sr:] ** 2))), 0.1)
+
+    def test_spectral_denoise_blocks_long_audio(self):
+        import numpy as np
+        rng = np.random.default_rng(5)
+        sr = 16000
+        audio = (0.03 * rng.standard_normal(45 * sr)).astype(np.float32)  # >30 s block size
+        out = cli._spectral_denoise(audio)
+        self.assertEqual(len(out), len(audio))
+        self.assertTrue(np.all(np.isfinite(out)))
+
+    def test_enhance_audio_noisy_improves_snr(self):
+        import numpy as np
+        rng = np.random.default_rng(7)
+        sr = 16000
+        # 1 s noise-only, then 1 s tone bursts over the same noise
+        noise = (0.03 * rng.standard_normal(2 * sr)).astype(np.float32)
+        t = np.arange(sr) / sr
+        sig = noise.copy()
+        sig[sr:] += (0.05 * np.sin(2 * np.pi * 200 * t)).astype(np.float32)
+
+        def snr_ratio(a):
+            return (float(np.sqrt(np.mean(a[sr:] ** 2))) /
+                    float(np.sqrt(np.mean(a[:sr] ** 2))))
+
+        before = snr_ratio(sig)
+        after = snr_ratio(cli.enhance_audio(sig, "noisy"))
+        self.assertGreater(after, 1.3 * before, f"before={before:.2f} after={after:.2f}")
+
+    def test_decoding_options(self):
+        self.assertEqual(cli.decoding_options("none")["vad_parameters"],
+                         {"min_silence_duration_ms": 500})
+        self.assertEqual(cli.decoding_options("none")["extra"], {})
+        self.assertLess(cli.decoding_options("quiet")["vad_parameters"]["threshold"], 0.5)
+        self.assertEqual(cli.decoding_options("noisy")["no_speech_threshold"], 0.75)
+        movie = cli.decoding_options("movie")
+        self.assertEqual(movie["extra"], {"temperature": 0.0, "condition_on_previous_text": False})
+        self.assertEqual(movie["vad_parameters"]["threshold"], 0.35)
+
+    def test_movie_enhance_tames_loud_bursts_relative_to_dialogue(self):
+        import numpy as np
+        sr = 16000
+        t = np.arange(20 * sr) / sr
+        audio = (0.02 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)  # steady quiet "dialogue"
+        burst = (0.8 * np.sin(2 * np.pi * 110 * t[: sr // 5])).astype(np.float32)
+        for s in (2, 7, 12, 17):
+            audio[s * sr: s * sr + sr // 5] = burst
+
+        def ratio(a):
+            burst_rms = float(np.sqrt(np.mean(a[2 * sr: 2 * sr + sr // 5] ** 2)))
+            dialogue_rms = float(np.sqrt(np.mean(a[5 * sr: 6 * sr] ** 2)))
+            return burst_rms / dialogue_rms
+
+        before = ratio(audio)
+        enhanced = cli.enhance_audio(audio, "movie")
+        self.assertEqual(len(enhanced), len(audio))
+        self.assertTrue(np.all(np.isfinite(enhanced)))
+        self.assertLess(ratio(enhanced), 0.6 * before,
+                        f"before={before:.1f} after={ratio(enhanced):.1f}")
+
+    def test_chunk_ranges_grouping(self):
+        S = lambda sec: int(sec * 16000)  # noqa: E731
+        self.assertEqual(
+            cli.chunk_ranges([(0, S(10)), (S(11), S(20)), (S(60), S(70))], S(80)),
+            [(0, S(20)), (S(60), S(70))],
+        )
+
+    def test_chunk_ranges_long_split(self):
+        S = lambda sec: int(sec * 16000)  # noqa: E731
+        self.assertEqual(
+            cli.chunk_ranges([(0, S(60))], S(60)),
+            [(0, S(27)), (S(27), S(54)), (S(54), S(60))],
+        )
+        self.assertEqual(cli.chunk_ranges([], S(10)), [])
+
+
+class TestI18n(unittest.TestCase):
+    def test_exactly_three_ui_languages(self):
+        self.assertEqual(set(gui.UI_LANGUAGES), {"en", "de", "fa"})
+        self.assertEqual(set(gui.STRINGS), {"en", "de", "fa"})
+
+    def test_all_languages_have_all_keys(self):
+        keys = set(gui.STRINGS["en"])
+        for lang in ("de", "fa"):
+            self.assertEqual(set(gui.STRINGS[lang]), keys, lang)
+        for lang, strings in gui.STRINGS.items():
+            for key, value in strings.items():
+                self.assertTrue(value.strip(), f"{lang}:{key} is empty")
+
+    def test_placeholders_match_across_languages(self):
+        fmt = Formatter()
+        for key, en_text in gui.STRINGS["en"].items():
+            en_fields = {f for _, f, _, _ in fmt.parse(en_text) if f}
+            for lang in ("de", "fa"):
+                fields = {f for _, f, _, _ in fmt.parse(gui.STRINGS[lang][key]) if f}
+                self.assertEqual(fields, en_fields, f"{lang}:{key} placeholders differ")
+
+    def test_preset_labels_translated(self):
+        for key in gui.PRESET_LABEL_KEY.values():
+            for lang in gui.STRINGS:
+                self.assertIn(key, gui.STRINGS[lang])
+
+
+class TestSettings(unittest.TestCase):
+    def test_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "settings.json"
+            state = gui.default_settings()
+            state.update({"ui_language": "fa", "preset": "Persian",
+                          "model": "some/model", "overwrite": False})
+            gui.save_settings(state, path)
+            loaded = gui.load_settings(path)
+            self.assertEqual(loaded["ui_language"], "fa")
+            self.assertEqual(loaded["preset"], "Persian")
+            self.assertEqual(loaded["model"], "some/model")
+            self.assertFalse(loaded["overwrite"])
+
+    def test_missing_and_corrupt_file_gives_defaults(self):
+        with tempfile.TemporaryDirectory() as td:
+            missing = Path(td) / "nope.json"
+            self.assertEqual(gui.load_settings(missing)["ui_language"], "en")
+            bad = Path(td) / "bad.json"
+            bad.write_text("{not json", encoding="utf-8")
+            self.assertEqual(gui.load_settings(bad), gui.default_settings())
+
+    def test_invalid_values_reset(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "settings.json"
+            path.write_text('{"ui_language": "xx", "preset": "nope", "compute": "bogus", '
+                            '"audio_mode": "bogus"}', encoding="utf-8")
+            loaded = gui.load_settings(path)
+            self.assertEqual(loaded["ui_language"], "en")
+            self.assertEqual(loaded["preset"], "German")
+            self.assertEqual(loaded["compute"], "auto")
+            self.assertEqual(loaded["audio_mode"], "none")
+
+
+if __name__ == "__main__":
+    unittest.main()

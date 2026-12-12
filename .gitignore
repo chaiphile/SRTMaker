@@ -1,0 +1,37 @@
+.venv/
+__pycache__/
+*.pyc
+*.srt.tmp
+
+# Personal settings (contains recent-file paths)
+srtmaker_settings.json
+srtmaker_settings.json.tmp
+
+# Media and generated subtitles — never commit private recordings/transcripts
+*.m4a
+*.mp3
+*.wav
+*.ogg
+*.flac
+*.aac
+*.opus
+*.mp4
+*.mkv
+*.srt
+*.vtt
+*.bak
+
+# Downloaded models / caches
+models/
+.cache/
+
+# Build outputs
+build/
+dist/
+*.spec.bak
+installer/
+Output/
+
+_test_*.py
+_gui_test_clip.*
+_en_example.ogg

@@ -1,0 +1,7 @@
+faster-whisper>=1.0.0
+# CUDA 12 runtime DLLs needed by CTranslate2 on Windows for GPU inference
+# (pip wheels; audio_to_srt.py registers their bin dirs via add_dll_directory)
+nvidia-cublas-cu12
+nvidia-cuda-runtime-cu12
+# SRTMaker GUI drag-and-drop
+tkinterdnd2
