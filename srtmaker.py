@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SRTMaker 1.6.0 — desktop GUI for offline audio/video -> .srt transcription.
+"""SRTMaker 1.7.0 — desktop GUI for offline audio/video -> .srt transcription.
 
 Front-end for audio_to_srt.py (faster-whisper, fully offline after the
 first model download). The UI is available in English, German and Persian
@@ -31,7 +31,7 @@ except Exception:  # drag-and-drop is optional; file picker always works
     TkinterDnD = None  # type: ignore
     HAS_DND = False
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 SCRIPT_DIR = Path(__file__).resolve().parent
 BACKEND_SCRIPT = SCRIPT_DIR / "audio_to_srt.py"
 
@@ -86,7 +86,7 @@ PRESET_LABEL_KEY = {
 }
 COMPUTE_CHOICES = ["auto", "float16", "float32", "int8", "int8_float16", "int8_float32"]
 DEVICE_CHOICES = ["auto", "cpu", "cuda"]
-OUTPUT_FORMATS = {"srt": ".srt", "vtt": ".vtt", "txt": ".txt"}
+OUTPUT_FORMATS = {"srt": ".srt", "vtt": ".vtt", "txt": ".txt", "ass": ".ass", "json": ".json"}
 AUDIO_MODES = ("none", "quiet", "noisy", "movie")
 PRESET_INFO_KEY = {
     "German": "preset_info_german",
@@ -230,6 +230,16 @@ STRINGS = {
         "audio_movie": "Movie (loud scenes)",
         "timing": "Timing:",
         "preview": "Preview",
+        "edit_subtitles": "Edit subtitles",
+        "translate_to": "Translate subtitles to:",
+        "diarize_check": "Label speakers (diarization)",
+        "download_translate_pack": "Download translation pack",
+        "download_speaker_pack": "Download speaker models",
+        "packs_downloading": "Downloading packs… (first time only, needs internet)",
+        "packs_done": "Downloads finished.",
+        "packs_failed": "Pack download failed:\n{err}",
+        "packs_need_language": "Pick a concrete spoken language first (not Auto/Mixed) so the right translation pack can be downloaded.",
+        "edit_load_error": "Could not open subtitle file:\n{err}",
         "preview_title": "Output preview",
         "search": "Search:",
         "copy_all": "Copy all",
@@ -310,6 +320,16 @@ STRINGS = {
         "audio_movie": "Film (laute Szenen)",
         "timing": "Zeitsteuerung:",
         "preview": "Vorschau",
+        "edit_subtitles": "Untertitel bearbeiten",
+        "translate_to": "Untertitel übersetzen nach:",
+        "diarize_check": "Sprecher beschriften (Diarisierung)",
+        "download_translate_pack": "Übersetzungspaket herunterladen",
+        "download_speaker_pack": "Sprechermodelle herunterladen",
+        "packs_downloading": "Pakete werden heruntergeladen… (nur beim ersten Mal, Internet nötig)",
+        "packs_done": "Downloads abgeschlossen.",
+        "packs_failed": "Paket-Download fehlgeschlagen:\n{err}",
+        "packs_need_language": "Bitte zuerst eine konkrete Sprache wählen (nicht Auto/Gemischt), damit das passende Übersetzungspaket heruntergeladen werden kann.",
+        "edit_load_error": "Untertiteldatei konnte nicht geöffnet werden:\n{err}",
         "preview_title": "Ausgabevorschau",
         "search": "Suche:",
         "copy_all": "Alles kopieren",
@@ -390,6 +410,16 @@ STRINGS = {
         "audio_movie": "فیلم (صحنه‌های شلوغ)",
         "timing": "زمان‌بندی:",
         "preview": "پیش‌نمایش",
+        "edit_subtitles": "ویرایش زیرنویس",
+        "translate_to": "ترجمه زیرنویس به:",
+        "diarize_check": "برچسب گوینده (تشخیص گوینده)",
+        "download_translate_pack": "دانلود بسته ترجمه",
+        "download_speaker_pack": "دانلود مدل‌های گوینده",
+        "packs_downloading": "در حال دانلود بسته‌ها… (فقط بار اول، نیازمند اینترنت)",
+        "packs_done": "دانلودها تمام شد.",
+        "packs_failed": "دانلود بسته ناموفق بود:\n{err}",
+        "packs_need_language": "ابتدا یک زبان مشخص انتخاب کنید (نه خودکار/مخلوط) تا بسته ترجمه درست دانلود شود.",
+        "edit_load_error": "بازکردن فایل زیرنویس ممکن نشد:\n{err}",
         "preview_title": "پیش‌نمایش خروجی",
         "search": "جستجو:",
         "copy_all": "کپی همه",
@@ -422,7 +452,7 @@ def resolve_python() -> str:
 
 def build_command(files, model, language, compute, output_dir=None, overwrite=False, offline=False,
                   device="auto", timing="words", beam_size=5, output_format="srt", jobs=1,
-                  audio_mode="none") -> list[str]:
+                  audio_mode="none", translate_to="", diarize=False, data_dir=None) -> list[str]:
     backend_exe = frozen_backend_exe()
     if backend_exe is not None:  # installed build: backend is its own exe
         cmd = [str(backend_exe)]
@@ -437,6 +467,12 @@ def build_command(files, model, language, compute, output_dir=None, overwrite=Fa
         cmd += ["--audio-mode", audio_mode]
     if output_format != "srt":
         cmd += ["--output-format", output_format]
+    if translate_to:
+        cmd += ["--translate-to", translate_to]
+    if diarize:
+        cmd += ["--diarize"]
+    if data_dir:
+        cmd += ["--data-dir", str(data_dir)]
     if output_dir:
         cmd += ["--output-dir", str(output_dir)]
     if overwrite:
@@ -459,6 +495,24 @@ def line_duration_seconds(line: str):
     return float(m.group(1)) if m else None
 
 
+def load_subtitle_cues(path):
+    """Parse a subtitle file (by extension) into a list of cues.Cue."""
+    from cues import parse_ass, parse_json, parse_srt, parse_txt, parse_vtt
+
+    path = Path(path)
+    text = path.read_text(encoding="utf-8-sig")
+    ext = path.suffix.lower()
+    if ext == ".vtt":
+        return parse_vtt(text)
+    if ext == ".ass":
+        return parse_ass(text)
+    if ext == ".json":
+        return parse_json(text)
+    if ext == ".txt":
+        return parse_txt(text)
+    return parse_srt(text)
+
+
 # --------------------------------------------------------------- settings
 def default_settings() -> dict:
     # New installs default to Auto-detect (worldwide); existing saved
@@ -478,6 +532,8 @@ def default_settings() -> dict:
         "output_dir": "",
         "overwrite": True,
         "offline": False,
+        "translate_to": "",
+        "diarize": False,
         "recent_files": [],
     }
 
@@ -511,6 +567,9 @@ def load_settings(path: Path = SETTINGS_PATH) -> dict:
         state["timing"] = "words"
     if state.get("output_format") not in OUTPUT_FORMATS:
         state["output_format"] = "srt"
+    _tt = parse_language_selection(state.get("translate_to") or "")
+    state["translate_to"] = _tt if _tt in known_language_codes() and _tt not in SPECIAL_LANGUAGE_LABELS else ""
+    state["diarize"] = bool(state.get("diarize", False))
     state["beam_size"] = parse_beam_size(state.get("beam_size", 5))
     state["jobs"] = parse_jobs(state.get("jobs", 1))
     if state.get("audio_mode") not in AUDIO_MODES:
@@ -547,6 +606,7 @@ class SRTMakerApp:
         self._run_file_count = 0
         self._run_jobs = 1
         self._run_completed = 0
+        self._subtitle_editor = None
 
         settings = load_settings(resolve_settings_path())
         self.ui_lang = settings["ui_language"]
@@ -557,6 +617,13 @@ class SRTMakerApp:
         self.var_language_display = tk.StringVar(
             value=format_language_option(settings["language"]))
         self._syncing_language_display = False
+        self.var_translate_to = tk.StringVar(value=settings.get("translate_to", ""))
+        self.var_translate_display = tk.StringVar(
+            value=format_language_option(settings.get("translate_to", ""))
+            if settings.get("translate_to") else "")
+        self.var_diarize = tk.BooleanVar(value=bool(settings.get("diarize", False)))
+        self._pack_queue: queue.Queue = queue.Queue()
+        self._pack_thread = None
         self.var_compute = tk.StringVar(value=settings["compute"])
         self.var_device = tk.StringVar(value=settings["device"])
         self.timing_mode = tk.StringVar(value=settings.get("timing", "words"))  # "words" or "segments"
@@ -577,7 +644,8 @@ class SRTMakerApp:
         self._build_ui()
         for var in (self.var_preset, self.var_model, self.var_language, self.var_compute,
                     self.var_device, self.timing_mode, self.var_beam_size, self.var_jobs, self.audio_mode, self.var_output_format,
-                    self.var_output_dir, self.var_overwrite, self.var_offline):
+                    self.var_output_dir, self.var_overwrite, self.var_offline,
+                    self.var_translate_to, self.var_diarize):
             var.trace_add("write", lambda *_a: self._save_settings())
         self.apply_language(self.ui_lang, log_ready=True)
         self.root.after(120, self._poll_queue)
@@ -722,6 +790,26 @@ class SRTMakerApp:
         self.lbl_hint = ttk.Label(self.frame_settings, text="", foreground="gray")
         self.lbl_hint.grid(row=7, column=0, columnspan=5, padx=6, pady=2, sticky="w")
 
+        # Translate + diarization row (optional offline packs, Phase 2)
+        self.frame_packs = ttk.Frame(self.root)
+        self.frame_packs.pack(fill="x", **pad)
+        self.lbl_translate = ttk.Label(self.frame_packs, text="")
+        self.lbl_translate.pack(side="left")
+        self.cmb_translate = ttk.Combobox(
+            self.frame_packs, textvariable=self.var_translate_display,
+            values=[""] + language_options()[len(SPECIAL_LANGUAGE_LABELS):], width=24)
+        self.cmb_translate.pack(side="left", padx=(4, 8))
+        self.cmb_translate.bind("<<ComboboxSelected>>", lambda e: self._sync_translate_from_display())
+        self.cmb_translate.bind("<FocusOut>", lambda e: self._sync_translate_from_display())
+        self.chk_diarize = ttk.Checkbutton(self.frame_packs, text="", variable=self.var_diarize)
+        self.chk_diarize.pack(side="left")
+        self.btn_download_translate_pack = ttk.Button(
+            self.frame_packs, text="", command=lambda: self._start_pack_download("translate"))
+        self.btn_download_translate_pack.pack(side="left", padx=(8, 0))
+        self.btn_download_speaker_pack = ttk.Button(
+            self.frame_packs, text="", command=lambda: self._start_pack_download("speakers"))
+        self.btn_download_speaker_pack.pack(side="left", padx=4)
+
         action_row = ttk.Frame(self.root)
         action_row.pack(fill="x", **pad)
         self.btn_start = ttk.Button(action_row, text="", command=self.start)
@@ -730,6 +818,8 @@ class SRTMakerApp:
         self.btn_stop.pack(side="left", padx=6)
         self.btn_preview = ttk.Button(action_row, text="", command=self.show_preview)
         self.btn_preview.pack(side="left", padx=6)
+        self.btn_edit_subtitles = ttk.Button(action_row, text="", command=self.show_editor)
+        self.btn_edit_subtitles.pack(side="left", padx=6)
         self.btn_clear_log = ttk.Button(action_row, text="", command=self.clear_log)
         self.btn_clear_log.pack(side="left")
         ttk.Label(action_row, textvariable=self.var_status).pack(side="left", padx=12)
@@ -810,6 +900,11 @@ class SRTMakerApp:
         self.btn_start.configure(text=self.t("start"))
         self.btn_stop.configure(text=self.t("stop"))
         self.btn_preview.configure(text=self.t("preview"))
+        self.btn_edit_subtitles.configure(text=self.t("edit_subtitles"))
+        self.lbl_translate.configure(text=self.t("translate_to"))
+        self.chk_diarize.configure(text=self.t("diarize_check"))
+        self.btn_download_translate_pack.configure(text=self.t("download_translate_pack"))
+        self.btn_download_speaker_pack.configure(text=self.t("download_speaker_pack"))
         self.btn_clear_log.configure(text=self.t("clear_log"))
         self.frame_log.configure(text=self.t("log_frame"))
         self._update_preset_info()
@@ -854,6 +949,8 @@ class SRTMakerApp:
             "output_format": self.var_output_format.get() if self.var_output_format.get() in OUTPUT_FORMATS else "srt",
             "overwrite": bool(self.var_overwrite.get()),
             "offline": bool(self.var_offline.get()),
+            "translate_to": self.var_translate_to.get().strip() if hasattr(self, "var_translate_to") else "",
+            "diarize": bool(self.var_diarize.get()) if hasattr(self, "var_diarize") else False,
             "recent_files": list(self.recent_files),
         }
 
@@ -939,6 +1036,72 @@ class SRTMakerApp:
         finally:
             self._syncing_language_display = False
 
+    def _sync_translate_from_display(self):
+        code = parse_language_selection(self.var_translate_display.get())
+        if code in SPECIAL_LANGUAGE_LABELS:
+            code = ""
+        self.var_translate_to.set(code)
+
+    def _packs_dir(self) -> Path:
+        return SETTINGS_PATH.parent / "packs"
+
+    def _diarize_dir(self) -> Path:
+        return SETTINGS_PATH.parent / "diarization_models"
+
+    def _start_pack_download(self, kind):
+        if self._pack_thread is not None and self._pack_thread.is_alive():
+            return
+        src = tgt = ""
+        if kind == "translate":
+            self._sync_translate_from_display()
+            self._sync_language_from_display()
+            src = self.var_language.get().strip()
+            tgt = self.var_translate_to.get().strip()
+            if not tgt or not src or src in SPECIAL_LANGUAGE_LABELS or tgt in SPECIAL_LANGUAGE_LABELS:
+                messagebox.showwarning("SRTMaker", self.t("packs_need_language"))
+                return
+        self.btn_download_translate_pack.configure(state="disabled")
+        self.btn_download_speaker_pack.configure(state="disabled")
+        self._log(self.t("packs_downloading"))
+        packs_dir, diarize_dir = self._packs_dir(), self._diarize_dir()
+
+        def worker():
+            try:
+                if kind == "translate":
+                    import packs as _packs
+
+                    index = _packs.fetch_index()
+                    for info in _packs.find_packs(src, tgt, index=index):
+                        if not _packs.is_installed(info.src, info.tgt, packs_dir):
+                            _packs.download_pack(info, packs_dir)
+                else:
+                    import diarize as _diarize
+
+                    _diarize.download_pack(diarize_dir)
+                self._pack_queue.put(("ok", kind))
+            except Exception as e:  # noqa: BLE001 - reported to the user verbatim
+                self._pack_queue.put(("err", f"{kind}: {e}"))
+
+        self._pack_thread = threading.Thread(target=worker, daemon=True)
+        self._pack_thread.start()
+        self.root.after(250, self._drain_pack_queue)
+
+    def _drain_pack_queue(self):
+        try:
+            status, payload = self._pack_queue.get_nowait()
+        except queue.Empty:
+            if self._pack_thread is not None and self._pack_thread.is_alive():
+                self.root.after(250, self._drain_pack_queue)
+            return
+        self.btn_download_translate_pack.configure(state="normal")
+        self.btn_download_speaker_pack.configure(state="normal")
+        self._pack_thread = None
+        if status == "ok":
+            self._log(self.t("packs_done"))
+        else:
+            self._log(self.t("packs_failed", err=payload))
+            messagebox.showerror("SRTMaker", self.t("packs_failed", err=payload))
+
     def _filter_language_options(self, _event=None):
         text = self.var_language_display.get().strip().casefold()
         options = language_options()
@@ -980,6 +1143,10 @@ class SRTMakerApp:
     # ------------------------------------------------------------- processes
     def build_current_command(self):
         self._sync_language_from_display()
+        self._sync_translate_from_display()
+        translate_code = self.var_translate_to.get().strip()
+        if translate_code == self.var_language.get().strip():
+            translate_code = ""  # same language: nothing to translate
         out_fmt = self.var_output_format.get().strip().lower()
         return build_command(
             self.files,
@@ -995,6 +1162,9 @@ class SRTMakerApp:
             output_format=out_fmt if out_fmt in OUTPUT_FORMATS else "srt",
             jobs=parse_jobs(self.var_jobs.get()),
             audio_mode=self.audio_mode.get() if self.audio_mode.get() in AUDIO_MODES else "none",
+            translate_to=translate_code,
+            diarize=bool(self.var_diarize.get()),
+            data_dir=str(SETTINGS_PATH.parent),
         )
 
     def start(self):
@@ -1143,8 +1313,13 @@ class SRTMakerApp:
         self.log_text.delete("1.0", "end")
         self._log_lines = 0
 
-    def show_preview(self):
-        """Show the first existing output file for the queued inputs."""
+    def _find_output_preview(self):
+        """First existing output file for the queued inputs, or None.
+
+        Shared by Preview and the subtitle editor: run outputs first,
+        then per-file output paths, then (when idle) the newest matching
+        file in the chosen output folder.
+        """
         if self._run_outputs:
             candidates = [p for p in self._run_outputs if p.exists()]
         else:
@@ -1156,10 +1331,55 @@ class SRTMakerApp:
                 found = sorted(Path(out_dir).glob("*" + ext),
                                key=lambda p: p.stat().st_mtime, reverse=True)
                 candidates = found[:1]
-        if not candidates:
+        return candidates[0] if candidates else None
+
+    def _media_for_subtitle(self, subtitle_path):
+        """Queued media file matching a subtitle path's stem, or None."""
+        subtitle_path = Path(subtitle_path)
+        for media in self.files:
+            if media.name == subtitle_path.stem:
+                return media
+        for media in self.files:
+            if media.stem == subtitle_path.stem:
+                return media
+        return None
+
+    def show_editor(self):
+        """Open the subtitle editor on the newest output, else a picker."""
+        subtitle_path = self._find_output_preview()
+        if subtitle_path is None:
+            chosen = filedialog.askopenfilename(
+                title=self.t("edit_subtitles"),
+                filetypes=[("Subtitles", "*.srt *.vtt *.ass *.json *.txt"),
+                           ("All files", "*.*")])
+            if not chosen:
+                return
+            subtitle_path = Path(chosen)
+        try:
+            subtitle_cues = load_subtitle_cues(subtitle_path)
+        except Exception as e:
+            messagebox.showerror("SRTMaker", self.t("edit_load_error", err=e))
+            return
+        try:
+            from editor import SubtitleEditor, save_cues_atomic
+
+            def _on_save(new_cues, path):
+                save_cues_atomic(new_cues, Path(path))
+
+            self._subtitle_editor = SubtitleEditor(
+                self.root, subtitle_cues,
+                media_path=self._media_for_subtitle(subtitle_path),
+                on_save=_on_save, subtitle_path=subtitle_path,
+                ui_lang=self.ui_lang)
+        except Exception as e:
+            messagebox.showerror("SRTMaker", self.t("edit_load_error", err=e))
+
+    def show_preview(self):
+        """Show the first existing output file for the queued inputs."""
+        preview_path = self._find_output_preview()
+        if preview_path is None:
             messagebox.showinfo("SRTMaker", self.t("no_output_preview"))
             return
-        preview_path = candidates[0]
         try:
             out_text = preview_path.read_text(encoding="utf-8")
         except Exception as e:

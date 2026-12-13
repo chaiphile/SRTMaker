@@ -24,6 +24,8 @@ srtmaker_settings.json.tmp
 # Downloaded models / caches
 models/
 .cache/
+packs/
+diarization_models/
 
 # Build outputs
 build/

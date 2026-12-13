@@ -7,7 +7,7 @@ runs locally/offline. Free and open-source under the **MIT license**
 (third-party components keep their own licenses — see
 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md), [`PRIVACY.md`](PRIVACY.md)).
 
-## Installed build (1.6.0)
+## Installed build
 
 `packaging\build_installer.ps1` freezes SRTMaker with PyInstaller
 (CPU-only onedir: `SRTMaker.exe` + `SRTMakerBackend.exe`), creates a
@@ -30,7 +30,7 @@ py -3.12 -m venv .venv
 
 Creates `4_5830257137535689088_12122026.srt` next to the audio.
 
-## GUI app — SRTMaker 1.6.0
+## GUI app — SRTMaker 1.7.0
 
 The window itself is available in **three languages — English, Deutsch,
 فارسی** — switchable live from the dropdown in the top-right corner.
@@ -69,7 +69,18 @@ or run `.\.venv\Scripts\pythonw.exe srtmaker.py`:
   correct terminators (`。！？`, `।`, `۔`) and reading-speed limits per script
 - Timing: **Word timing** (accurate per-word cue times) or **Segment
   timing** (fast, raw Whisper segments); beam size 1–10; output format
-  `srt` / `vtt` / plain-text `txt`
+  `srt` / `vtt` / plain-text `txt` / `ass` / `json`
+- **Edit subtitles**: open a generated (or existing) subtitle file in the
+  built-in editor — fix text/timings, split/merge/shift cues, find &
+  replace, undo, save as SRT/VTT/ASS/TXT/JSON; "Play from here" seeks in
+  VLC/mpv when installed
+- **Translate subtitles to** another language and **Label speakers**
+  (diarization) are optional offline steps: download the small packs once
+  with the buttons beside them (translation: Argos packs ~80–285 MB per
+  pair, direct or via English; speakers: sherpa-onnx models ~34 MB), then
+  everything runs offline. See `docs/TRANSLATION_PACKS.md` and
+  `docs/DIARIZATION.md` for per-pack licensing notes. CLI equivalents:
+  `--translate-to CODE`, `--diarize`, `--download-packs`, `--data-dir`
 - Audio enhancement for hard recordings: **Normal** (untouched),
   **Quiet voice** (level boost + more sensitive voice detection for
   low-volume speech), **Noisy place** (light denoise + normalization

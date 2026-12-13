@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0
+- Subtitle editor: open generated/existing SRT/VTT/ASS, edit cues (text, timings, split/merge/shift, find & replace, undo), speaker labels, CPS warnings, "play from here" in VLC/mpv; Save As SRT/VTT/ASS/TXT/JSON.
+- Optional offline translation to any target language via downloadable Argos packs (direct or English-pivot; per-pack license audit in `docs/TRANSLATION_PACKS.md`).
+- Optional speaker diarization ("Label speakers") via sherpa-onnx pack (~34 MB, MIT/Apache models); best-effort, never blocks transcription.
+- New output formats `ass` and `json` in GUI + CLI; `sentencepiece`, `sherpa-onnx`, direct `ctranslate2` pinned in `requirements-cpu.txt`.
+- Published at github.com/chaiphile/SRTMaker; pure-MIT LICENSE text for GitHub license detection; Inno Setup directive fix.
+
 ## 1.6.0
 - Windows installer build (PyInstaller onedir + Inno Setup script, portable zip, SHA256SUMS; see `packaging\`).
 - Searchable spoken-language picker: all 100 Whisper languages by native name; aliases (`zh-TW`, `pt-BR`…) normalised; unknown codes warn and fall back to Auto-detect. New installs default to Auto-detect.

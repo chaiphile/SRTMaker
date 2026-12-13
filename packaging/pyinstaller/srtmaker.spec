@@ -22,9 +22,15 @@ datas += collect_data_files("faster_whisper")  # includes silero_vad_v6.onnx (VA
 binaries += collect_dynamic_libs("ctranslate2")
 binaries += collect_dynamic_libs("av")
 binaries += collect_dynamic_libs("onnxruntime")
+try:
+    binaries += collect_dynamic_libs("sherpa_onnx")
+    hidden.append("sherpa_onnx")
+except Exception:
+    pass  # diarization is optional; app runs without sherpa-onnx
 for name in ("languages.json", "LICENSE", "THIRD_PARTY_LICENSES.md", "PRIVACY.md"):
     datas.append((str(ROOT / name), "."))
-hidden += ["language_profiles", "faster_whisper", "ctranslate2", "av", "onnxruntime"]
+hidden += ["language_profiles", "cues", "editor", "packs", "diarize",
+           "faster_whisper", "ctranslate2", "av", "onnxruntime", "sentencepiece"]
 
 EXCLUDES = ["torch", "transformers", "nvidia", "nvidia_cublas_cu12",
             "nvidia_cuda_runtime_cu12", "matplotlib", "pandas", "IPython"]

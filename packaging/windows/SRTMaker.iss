@@ -20,7 +20,7 @@ OutputBaseFilename=SRTMaker-{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-ArchitectureInstallIn64BitMode=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName=SRTMaker
 
 [Languages]

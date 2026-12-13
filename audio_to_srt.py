@@ -27,6 +27,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
+from cues import Cue, to_ass, to_json, to_srt, to_txt, to_vtt
 from language_profiles import (count_weighted, ends_with_terminator,
                                get_profile, join_fragments, known_codes,
                                normalize_code)
@@ -105,44 +106,74 @@ def cues_from_segments(segments):
             yield (seg.start, seg.end, text)
 
 
+_WRITE_FORMATS = ("srt", "vtt", "txt", "ass", "json")
+
+
+def _write_cue_objects(f, cue_objs, fmt: str = "srt", verbose: bool = True) -> int:
+    """Serialize Cue objects via cues.py; print legacy progress lines.
+
+    Byte-identical to the pre-refactor writer for srt/vtt/txt: VTT/TXT
+    cue text is whitespace-collapsed here (the legacy single-line rule)
+    before the serializer sees it, and the on_cue callback reproduces
+    the '[HH:MM:SS,mmm --> HH:MM:SS,mmm] text' stdout lines verbatim.
+    """
+    if fmt not in _WRITE_FORMATS:
+        fmt = "srt"
+    if fmt == "vtt":
+        cue_objs = [
+            Cue(c.id, c.start, c.end, " ".join(str(c.text).split()),
+                speaker=c.speaker, lang=c.lang,
+                words=list(c.words) if c.words is not None else None)
+            for c in cue_objs
+        ]
+    count = 0
+
+    def _on_cue(start, end, text):
+        nonlocal count
+        count += 1
+        if verbose:
+            print(f"[{fmt_ts(start)} --> {fmt_ts(end)}] {text}")
+
+    serializer = {"srt": to_srt, "vtt": to_vtt, "txt": to_txt,
+                  "ass": to_ass, "json": to_json}[fmt]
+    f.write(serializer(cue_objs, on_cue=_on_cue))
+    f.flush()
+    return count
+
+
 def write_cues(f, cues, fmt: str = "srt", verbose: bool = True) -> int:
-    """Stream (start, end, text) cues to an open file as srt/vtt/txt.
+    """Write (start, end, text) tuples (or Cue objects) to an open file.
 
     srt: numbered cues, comma milliseconds.
     vtt: WEBVTT header, unnumbered cues, dot milliseconds.
     txt: plain transcript text, one cue per line (no timestamps/numbers).
+    ass/json: new Phase-2 formats (see cues.py).
     Every cue is also printed as '[start --> end] text' so the GUI
-    progress bar works in all formats and timing modes.
+    progress bar works in all formats and timing modes. Unknown formats
+    fall back to srt (legacy behaviour). Returns the written-cue count.
     """
-    if fmt not in ("srt", "vtt", "txt"):
-        fmt = "srt"
-    if fmt == "vtt":
-        f.write("WEBVTT\n\n")
-    count = 0
-    for start, end, text in cues:
-        # VTT/TXT are single-line formats; SRT keeps the cue text as-is.
-        text = " ".join(str(text).split()) if fmt in ("vtt", "txt") else str(text).strip()
-        if not text:
-            continue
-        count += 1
-        if fmt == "txt":
-            f.write(f"{text}\n")
-        elif fmt == "vtt":
-            f.write(f"{fmt_ts(start, '.')} --> {fmt_ts(end, '.')}\n{text}\n\n")
+    cue_objs: list[Cue] = []
+    for item in cues:
+        if isinstance(item, Cue):
+            cue_objs.append(item)
         else:
-            f.write(f"{count}\n{fmt_ts(start)} --> {fmt_ts(end)}\n{text}\n\n")
-        f.flush()
-        if verbose:
-            print(f"[{fmt_ts(start)} --> {fmt_ts(end)}] {text}")
-    return count
+            start, end, text = item
+            cue_objs.append(Cue(0, float(start), float(end), str(text)))
+    return _write_cue_objects(f, cue_objs, fmt=fmt, verbose=verbose)
+
+
+def _segments_to_cues(segments) -> list[Cue]:
+    return [Cue(0, float(s), float(e), t) for s, e, t in cues_from_segments(segments)]
 
 
 def _write_segments(segments, out, fmt: str, verbose: bool = True) -> int:
     """Write segment cues to a path (new file) or an already-open file."""
     if hasattr(out, "write"):
-        return write_cues(out, cues_from_segments(segments), fmt=fmt, verbose=verbose)
+        return _write_cue_objects(out, _segments_to_cues(segments),
+                                  fmt=fmt, verbose=verbose)
     with Path(out).open("w", encoding="utf-8", newline="\n") as f:
-        return write_cues(f, cues_from_segments(segments), fmt=fmt, verbose=verbose)
+        return _write_cue_objects(f, _segments_to_cues(segments),
+                                  fmt=fmt, verbose=verbose)
 
 
 def write_srt(segments, out_path, fmt: str = "srt", verbose: bool = True) -> int:
@@ -155,6 +186,14 @@ def write_vtt(segments, out_path, verbose: bool = True) -> int:
 
 def write_txt(segments, out_path, verbose: bool = True) -> int:
     return _write_segments(segments, out_path, "txt", verbose=verbose)
+
+
+def write_ass(segments, out_path, verbose: bool = True) -> int:
+    return _write_segments(segments, out_path, "ass", verbose=verbose)
+
+
+def write_json(segments, out_path, verbose: bool = True) -> int:
+    return _write_segments(segments, out_path, "json", verbose=verbose)
 
 
 def collect_inputs(paths: list[str]) -> list[Path]:
@@ -386,33 +425,41 @@ def _profile_for_segment(seg, profile_resolver=None) -> dict:
     return get_profile(getattr(seg, "language", None) or "de")
 
 
-def _cues_from_words_rich(segments, profile_resolver=None):
-    """Yield (start, end, text, profile, weighted_chars) cues from words.
+def _rich_word_cues(segments, profile_resolver=None, lang_resolver=None):
+    """Yield (start, end, text, profile, weighted_chars, lang, words).
 
-    Profile-aware (see language_profiles.py): no-space scripts (zh/ja/th)
-    are joined without spaces, terminators/limits come from the segment's
-    language profile, and a language switch flushes the cue. Whisper's
-    segment timestamps often stretch a cue until the next segment starts
-    (back-to-back, sometimes minutes long); word timestamps do not.
+    ``lang`` is the per-cue language code (from ``lang_resolver(seg)`` when
+    given, else the segment's own language, else None); ``words`` is a
+    tuple of (start, end, word) fragments. Cue-building logic is exactly
+    the legacy one; see _cues_from_words_rich.
     """
     buf: list[tuple[float, float, str]] = []
     buf_profile = get_profile("de")
     buf_lang = None
+    buf_cue_lang = None
     buf_weight = 0.0
 
     def take():
-        nonlocal buf_weight
+        nonlocal buf_weight, buf_cue_lang
         if not buf:
             return None
         text = join_fragments([w for _, _, w in buf], buf_profile).strip()
-        cue = (buf[0][0], buf[-1][1], text, buf_profile, buf_weight) if text else None
+        cue = ((buf[0][0], buf[-1][1], text, buf_profile, buf_weight,
+                buf_cue_lang, tuple(buf)) if text else None)
         buf.clear()
         buf_weight = 0.0
+        buf_cue_lang = None
         return cue
 
     for seg in segments:
         seg_lang = getattr(seg, "language", None)
         profile = _profile_for_segment(seg, profile_resolver)
+        if lang_resolver is not None:
+            seg_cue_lang = lang_resolver(seg)
+        elif seg_lang:
+            seg_cue_lang = normalize_code(seg_lang)
+        else:
+            seg_cue_lang = None
         for w in (seg.words or []):
             text = w.word.strip()
             if not text:
@@ -428,6 +475,7 @@ def _cues_from_words_rich(segments, profile_resolver=None):
             if not buf:
                 buf_profile = profile
                 buf_lang = seg_lang
+                buf_cue_lang = seg_cue_lang
                 buf_weight = 0.0
             buf.append((w.start, w.end, text))
             buf_weight += count_weighted(text, buf_profile)
@@ -444,6 +492,19 @@ def _cues_from_words_rich(segments, profile_resolver=None):
     cue = take()
     if cue:
         yield cue
+
+
+def _cues_from_words_rich(segments, profile_resolver=None):
+    """Yield (start, end, text, profile, weighted_chars) cues from words.
+
+    Profile-aware (see language_profiles.py): no-space scripts (zh/ja/th)
+    are joined without spaces, terminators/limits come from the segment's
+    language profile, and a language switch flushes the cue. Whisper's
+    segment timestamps often stretch a cue until the next segment starts
+    (back-to-back, sometimes minutes long); word timestamps do not.
+    """
+    for start, end, text, profile, weight, _lang, _words in _rich_word_cues(segments, profile_resolver):
+        yield (start, end, text, profile, weight)
 
 
 def cues_from_words(segments, profile_resolver=None):
@@ -488,10 +549,34 @@ def adjusted_word_cues(segments, profile_resolver=None):
                pending[2])
 
 
+def adjusted_word_cue_objects(segments, profile_resolver=None, lang_resolver=None):
+    """Word cues as Cue objects with padded, non-overlapping ends.
+
+    Same ends/texts as adjusted_word_cues, plus per-cue ``words`` and
+    ``lang`` preserved (speaker is None — diarization fills that later).
+    """
+    pending = None
+
+    def to_cue(item, next_start):
+        start, end, text, profile, weight, lang, words = item
+        return Cue(0, float(start),
+                   float(adjusted_end(start, end, next_start, profile, weight)),
+                   text, speaker=None, lang=lang,
+                   words=[(float(s), float(e), str(w)) for s, e, w in words] or None)
+
+    for cue in _rich_word_cues(segments, profile_resolver, lang_resolver):
+        if pending is not None:
+            yield to_cue(pending, cue[0])
+        pending = cue
+    if pending is not None:
+        yield to_cue(pending, None)
+
+
 def write_word_cues(f, segments, fmt: str = "srt", verbose: bool = True,
-                    profile_resolver=None) -> int:
-    return write_cues(f, adjusted_word_cues(segments, profile_resolver),
-                      fmt=fmt, verbose=verbose)
+                    profile_resolver=None, lang_resolver=None) -> int:
+    cue_objs = list(adjusted_word_cue_objects(segments, profile_resolver,
+                                              lang_resolver))
+    return _write_cue_objects(f, cue_objs, fmt=fmt, verbose=verbose)
 
 
 def chunk_ranges(intervals, total_samples, max_span_s=27.0, max_gap_s=4.0, sr=16000):
@@ -588,9 +673,98 @@ def resolve_device_compute(args) -> tuple[str, str]:
     return device, compute
 
 
+def default_data_dir() -> Path:
+    """Per-user SRTMaker data dir (packs/models), beside-installed-build aware."""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "SRTMaker"
+
+
+def _apply_diarize(cue_objs, audio_array, data_dir, verbose=True):
+    """Label speakers via sherpa-onnx when the optional pack is downloaded.
+
+    Never fails transcription: any problem (missing pack/lib) warns and the
+    unlabelled cues are returned unchanged.
+    """
+    try:
+        import diarize as _diarize
+
+        pack_dir = Path(data_dir) / "diarization_models"
+        if not _diarize.pack_ready(pack_dir):
+            print("WARNING: diarization skipped: speaker models not downloaded "
+                  "(GUI: Download speaker models, or CLI --diarize --download-packs).",
+                  file=sys.stderr)
+            return cue_objs
+        paths = _diarize.pack_paths(pack_dir)
+        turns = _diarize.diarize_audio(
+            audio_array, sr=16000,
+            segmentation_model=str(paths["segmentation"]),
+            embedding_model=str(paths["embedding"]))
+        if verbose:
+            print(f"Diarization: {len(turns)} speaker turn(s).")
+        return _diarize.assign_speakers(cue_objs, turns)
+    except Exception as e:  # diarization is best-effort, never fatal
+        print(f"WARNING: diarization skipped: {e}", file=sys.stderr)
+        return cue_objs
+
+
+def _apply_translation(cue_objs, translate_to, data_dir, verbose=True):
+    """Translate cues offline with downloaded Argos packs (packs.py).
+
+    Missing packs warn and keep the original cues (use --download-packs or
+    the GUI download button first; nothing downloads implicitly here).
+    """
+    try:
+        import packs as _packs
+
+        tgt = normalize_code(translate_to)
+        out = _packs.translate_cues(cue_objs, tgt, Path(data_dir) / "packs")
+        if verbose:
+            print(f"Translated {len(out)} cue(s) to '{tgt}' (offline packs).")
+        return out
+    except Exception as e:  # keep the transcript on any pack problem
+        print(f"WARNING: translation skipped: {e}", file=sys.stderr)
+        return cue_objs
+
+
+def ensure_packs_for_translate(translate_to, src_code, data_dir, verbose=True) -> bool:
+    """Download missing Argos packs for src->translate_to (direct or via en).
+
+    Explicit user action only (--download-packs / GUI button). Returns False
+    when the source language is auto/mixed (unknown until transcription —
+    download packs for a concrete source language instead).
+    """
+    try:
+        import packs as _packs
+
+        tgt = normalize_code(translate_to)
+        src = normalize_code(src_code) if src_code else ""
+        if not src or src in ("auto", "mixed") or src not in known_codes():
+            print("WARNING: cannot download translation packs for auto/mixed source; "
+                  "pick a concrete --language (or use the GUI's concrete language).",
+                  file=sys.stderr)
+            return False
+        if src == tgt:
+            return True
+        packs_dir = Path(data_dir) / "packs"
+        index = _packs.fetch_index()
+        for info in _packs.find_packs(src, tgt, index=index):
+            if _packs.is_installed(info.src, info.tgt, packs_dir):
+                continue
+            if verbose:
+                print(f"Downloading translation pack {info.src}->{info.tgt} ({info.name}) ...")
+            _packs.download_pack(info, packs_dir)
+            if verbose:
+                print(f"Installed pack {info.src}->{info.tgt}.")
+        return True
+    except Exception as e:
+        print(f"WARNING: translation pack download failed: {e}", file=sys.stderr)
+        return False
+
+
 def transcribe_file(model, audio: Path, out_path: Path, language: str, timing: str,
                     output_format: str, beam_size: int, verbose: bool = True,
-                    audio_mode: str = "none") -> int:
+                    audio_mode: str = "none", translate_to=None, diarize: bool = False,
+                    data_dir=None) -> int:
     """Transcribe one file to out_path (streamed via a .tmp suffix). Returns cue count."""
     if verbose:
         print("Decoding audio to 16 kHz mono ...")
@@ -618,6 +792,10 @@ def transcribe_file(model, audio: Path, out_path: Path, language: str, timing: s
         lang = getattr(seg, "language", None) or detected["language"] or "de"
         return get_profile(lang)
 
+    def _lang_resolver(seg):
+        lang = getattr(seg, "language", None) or detected["language"] or "de"
+        return normalize_code(lang)
+
     if language == "mixed":
         segments, info = transcribe_mixed(model, audio_array, beam_size=beam_size, verbose=verbose,
                                           vad_threshold=opts["vad_parameters"].get("threshold", 0.5),
@@ -640,14 +818,31 @@ def transcribe_file(model, audio: Path, out_path: Path, language: str, timing: s
     if verbose:
         print(f"Detected language: {info.language} (p={info.language_probability:.0%}), "
               f"duration: {info.duration:.1f}s")
+    # Optional post-processing on the finished cue list (diarize, then
+    # translate). Both are best-effort and only run when requested.
+    post_objs = None
+    if diarize or translate_to:
+        eff_data = Path(data_dir) if data_dir else default_data_dir()
+        if timing == "words":
+            post_objs = list(adjusted_word_cue_objects(
+                segments, _profile_resolver, _lang_resolver))
+        else:
+            post_objs = _segments_to_cues(segments)
+            for _c in post_objs:
+                _c.lang = detected["language"]
+        if diarize:
+            post_objs = _apply_diarize(post_objs, audio_array, eff_data, verbose=verbose)
+        if translate_to:
+            post_objs = _apply_translation(post_objs, translate_to, eff_data, verbose=verbose)
     tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
     try:
         with tmp_path.open("w", encoding="utf-8", newline="\n") as f:
-            if timing == "words":
+            if post_objs is not None:
+                count = _write_cue_objects(f, post_objs, fmt=output_format, verbose=verbose)
+            elif timing == "words":
                 count = write_word_cues(f, segments, fmt=output_format, verbose=verbose,
-                                        profile_resolver=_profile_resolver)
-            elif output_format == "vtt":
-                count = write_vtt(segments, f, verbose=verbose)
+                                        profile_resolver=_profile_resolver,
+                                        lang_resolver=_lang_resolver)
             else:
                 count = write_srt(segments, f, fmt=output_format, verbose=verbose)
     except Exception:
@@ -691,7 +886,10 @@ def _worker_transcribe(task: dict) -> dict:
     try:
         count = transcribe_file(_WORKER_MODEL, audio, out_path, task["language"],
                                 task["timing"], task["output_format"], task["beam_size"],
-                                verbose=False, audio_mode=task.get("audio_mode", "none"))
+                                verbose=False, audio_mode=task.get("audio_mode", "none"),
+                                translate_to=task.get("translate_to"),
+                                diarize=bool(task.get("diarize", False)),
+                                data_dir=task.get("data_dir"))
         return {"audio": str(audio), "out": str(out_path), "count": count,
                 "seconds": time.time() - t0, "error": None}
     except Exception as e:
@@ -708,9 +906,13 @@ def run_parallel(plans, args, device: str, compute: str) -> int:
     """
     jobs = min(args.jobs, len(plans))
     print(f"Parallel: {len(plans)} file(s) on {jobs} worker(s) ...")
+    eff_data = getattr(args, "data_dir", None) or str(default_data_dir())
     tasks = [{"audio": str(a), "out_path": str(o), "language": args.language,
               "timing": args.timing, "output_format": args.output_format,
-              "beam_size": args.beam_size, "audio_mode": args.audio_mode} for a, o in plans]
+              "beam_size": args.beam_size, "audio_mode": args.audio_mode,
+              "translate_to": getattr(args, "translate_to", None),
+              "diarize": bool(getattr(args, "diarize", False)),
+              "data_dir": eff_data} for a, o in plans]
     try:
         with ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker,
                                  initargs=(args.model, device, compute, args.offline)) as ex:
@@ -756,13 +958,26 @@ def main() -> int:
     ap.add_argument("--timing", default="words", choices=["words", "segments"],
                     help="'words' (default): cue times from per-word timestamps — accurate starts/ends. "
                          "'segments': raw Whisper segment times (faster, often back-to-back/wrong).")
-    ap.add_argument("--output-format", default="srt", choices=["srt", "vtt", "txt"],
-                    help="Output format (default: srt). 'txt' is a plain transcript, one cue per line.")
+    ap.add_argument("--output-format", default="srt", choices=["srt", "vtt", "txt", "ass", "json"],
+                    help="Output format (default: srt). 'txt' is a plain transcript, one cue per line. "
+                         "'ass'/'json' carry per-cue words/language (json) or speaker styles (ass).")
     ap.add_argument("--audio-mode", default="none", choices=["none", "quiet", "noisy", "movie"],
                     help="'quiet': boost low-volume speech + sensitive VAD. 'noisy': light denoise + "
                          "normalization for crowded/noisy places. 'movie': dynamics compression + "
                          "high-pass/denoise + deterministic decoding for loud film/TV mixes. "
                          "Default: none (untouched audio).")
+    ap.add_argument("--translate-to", default=None, metavar="CODE",
+                    help="Translate subtitles to CODE (e.g. en, de, fa) offline with downloaded "
+                         "Argos packs (see --download-packs). Source = --language/detected per cue.")
+    ap.add_argument("--diarize", action="store_true",
+                    help="Label speakers (Speaker 1/2...) via the optional sherpa-onnx pack "
+                         "(see --download-packs). Off by default; best-effort, never fatal.")
+    ap.add_argument("--download-packs", action="store_true",
+                    help="Before transcribing, download missing optional packs: translation packs "
+                         "for --language -> --translate-to and/or the diarization models.")
+    ap.add_argument("--data-dir", default=None,
+                    help="Where offline packs live (default: %%LOCALAPPDATA%%\\SRTMaker). "
+                         "The GUI passes its own app-data folder.")
     args = ap.parse_args()
     if args.jobs < 1:
         ap.error("--jobs must be >= 1")
@@ -783,7 +998,7 @@ def main() -> int:
     # Plan outputs first (also prints SKIP lines); workers/sequential loop
     # then only deal with files that actually need transcribing.
     plans: list[tuple[Path, Path]] = []
-    ext = {"srt": ".srt", "vtt": ".vtt", "txt": ".txt"}[args.output_format]
+    ext = {"srt": ".srt", "vtt": ".vtt", "txt": ".txt", "ass": ".ass", "json": ".json"}[args.output_format]
     for audio in files:
         out_dir = Path(args.output_dir) if args.output_dir else audio.parent
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -792,6 +1007,23 @@ def main() -> int:
             print(f"SKIP (exists, use --overwrite): {out_path}")
             continue
         plans.append((audio, out_path))
+
+    eff_data_dir = Path(args.data_dir) if args.data_dir else default_data_dir()
+    args.data_dir = str(eff_data_dir)
+    if args.download_packs:
+        if args.diarize:
+            try:
+                import diarize as _diarize
+
+                _diarize.download_pack(
+                    eff_data_dir / "diarization_models",
+                    progress_cb=lambda fn, done, total: print(
+                        f"  {fn}: {done / 1e6:.1f}/{total / 1e6:.1f} MB", flush=True) if total else None)
+                print("Diarization models downloaded.")
+            except Exception as e:
+                print(f"WARNING: diarization pack download failed: {e}", file=sys.stderr)
+        if args.translate_to:
+            ensure_packs_for_translate(args.translate_to, args.language, eff_data_dir)
 
     if args.jobs > 1 and len(plans) > 1:
         print(f"Model '{args.model}' on {device} ({compute}) ...")
@@ -827,7 +1059,10 @@ def main() -> int:
         try:
             count = transcribe_file(model, audio, out_path, args.language, args.timing,
                                     args.output_format, args.beam_size, verbose=True,
-                                    audio_mode=args.audio_mode)
+                                    audio_mode=args.audio_mode,
+                                    translate_to=args.translate_to,
+                                    diarize=args.diarize,
+                                    data_dir=str(eff_data_dir))
         except Exception as e:
             print(f"ERROR transcribing {audio}: {e}", file=sys.stderr)
             if "cublas" in str(e) or "cuda" in str(e).lower():

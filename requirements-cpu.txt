@@ -1,4 +1,7 @@
 # SRTMaker runtime (CPU) — the default installer is built from this set.
-# Windows x64 only (SRTMaker 1.6+ is a Windows desktop app).
+# Windows x64 only (SRTMaker is a Windows desktop app).
 faster-whisper>=1.0.0,<2.0.0
+ctranslate2>=4.0,<5.0
+sentencepiece>=0.2,<1.0
+sherpa-onnx>=1.12,<3.0
 tkinterdnd2>=0.4.2,<1.0.0

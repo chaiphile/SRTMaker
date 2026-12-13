@@ -46,6 +46,21 @@ class TestBuildCommand(unittest.TestCase):
         default_cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True)
         self.assertNotIn("--jobs", default_cmd)
 
+    def test_translate_diarize_flags(self):
+        cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True,
+                                translate_to="en", diarize=True, data_dir="C:/data")
+        self.assertEqual(cmd[cmd.index("--translate-to") + 1], "en")
+        self.assertIn("--diarize", cmd)
+        self.assertEqual(cmd[cmd.index("--data-dir") + 1], "C:/data")
+        default_cmd = gui.build_command([Path("x.wav")], *gui.PRESETS["German"], "", True)
+        self.assertNotIn("--translate-to", default_cmd)
+        self.assertNotIn("--diarize", default_cmd)
+        self.assertNotIn("--data-dir", default_cmd)
+
+    def test_ass_json_formats_offered(self):
+        self.assertIn("ass", gui.OUTPUT_FORMATS)
+        self.assertIn("json", gui.OUTPUT_FORMATS)
+
     def test_parse_jobs_clamps(self):
         self.assertEqual(gui.parse_jobs("4"), 4)
         self.assertEqual(gui.parse_jobs(0), 1)
@@ -279,6 +294,47 @@ class TestI18n(unittest.TestCase):
                 self.assertIn(key, gui.STRINGS[lang])
 
 
+class TestPostProcessing(unittest.TestCase):
+    def _wav_and_fake(self, td):
+        import wave
+        from types import SimpleNamespace as NS
+        wav_path = Path(td) / "a.wav"
+        with wave.open(str(wav_path), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 16000)
+
+        class FakeModel:
+            def transcribe(self, audio, **kw):
+                seg = NS(start=0.0, end=1.0, text="Hello.", language="en",
+                         words=[NS(start=0.0, end=1.0, word="Hello.", probability=1.0)])
+                return [seg], NS(language="en", language_probability=1.0, duration=2.0)
+
+        return wav_path, FakeModel()
+
+    def test_diarize_missing_pack_keeps_cues(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            wav_path, model = self._wav_and_fake(td)
+            out = Path(td) / "a.json"
+            count = cli.transcribe_file(model, wav_path, out, "en", "words", "json", 1,
+                                        verbose=False, diarize=True, data_dir=td)
+            self.assertEqual(count, 1)
+            cues = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(cues[0]["text"], "Hello.")
+            self.assertIsNone(cues[0]["speaker"])
+
+    def test_translate_missing_pack_keeps_cues(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            wav_path, model = self._wav_and_fake(td)
+            out = Path(td) / "a.json"
+            count = cli.transcribe_file(model, wav_path, out, "en", "words", "json", 1,
+                                        verbose=False, translate_to="de", data_dir=td)
+            self.assertEqual(count, 1)
+            cues = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(cues[0]["text"], "Hello.")  # untranslated, not lost
+
+
 class TestLanguagePicker(unittest.TestCase):
     def test_format_and_parse_roundtrip(self):
         for code in ("en", "de", "fa", "zh", "ja", "yue", "auto", "mixed"):
@@ -345,13 +401,16 @@ class TestSettings(unittest.TestCase):
             path = Path(td) / "nested" / "dir" / "settings.json"  # parent must be created
             state = gui.default_settings()
             state.update({"ui_language": "fa", "preset": "Persian",
-                          "model": "some/model", "overwrite": False})
+                          "model": "some/model", "overwrite": False,
+                          "translate_to": "en", "diarize": True})
             gui.save_settings(state, path)
             loaded = gui.load_settings(path)
             self.assertEqual(loaded["ui_language"], "fa")
             self.assertEqual(loaded["preset"], "Persian")
             self.assertEqual(loaded["model"], "some/model")
             self.assertFalse(loaded["overwrite"])
+            self.assertEqual(loaded["translate_to"], "en")
+            self.assertTrue(loaded["diarize"])
 
     def test_missing_and_corrupt_file_gives_defaults(self):
         with tempfile.TemporaryDirectory() as td:
@@ -371,6 +430,33 @@ class TestSettings(unittest.TestCase):
             self.assertEqual(loaded["preset"], "Auto-detect")
             self.assertEqual(loaded["compute"], "auto")
             self.assertEqual(loaded["audio_mode"], "none")
+
+
+class TestSubtitleLoading(unittest.TestCase):
+    """Editor hook helpers: parse-by-extension and edit button strings."""
+
+    def test_edit_button_strings_in_all_languages(self):
+        for lang in ("en", "de", "fa"):
+            self.assertTrue(gui.STRINGS[lang]["edit_subtitles"].strip())
+            self.assertIn("{err}", gui.STRINGS[lang]["edit_load_error"])
+
+    def test_load_subtitle_cues_dispatch(self):
+        import cues as cm
+
+        with tempfile.TemporaryDirectory() as td:
+            srt_path = Path(td) / "a.srt"
+            srt_path.write_text(
+                "1\n00:00:00,000 --> 00:00:01,000\nHallo\n\n", encoding="utf-8")
+            cues = gui.load_subtitle_cues(srt_path)
+            self.assertEqual(cues, cm.parse_srt(srt_path.read_text(encoding="utf-8")))
+            self.assertEqual(cues[0].text, "Hallo")
+
+            vtt_path = Path(td) / "a.vtt"
+            vtt_path.write_text(
+                "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n<v Alice>Hallo</v>\n\n",
+                encoding="utf-8")
+            vtt_cues = gui.load_subtitle_cues(vtt_path)
+            self.assertEqual(vtt_cues[0].speaker, "Alice")
 
 
 if __name__ == "__main__":
